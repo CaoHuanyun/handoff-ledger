@@ -102,6 +102,40 @@ class DurableStoreTest(unittest.TestCase):
         self.assertEqual(len(store.shared_memories()), 200)
 
 
+    def test_concurrent_saves_same_path_do_not_crash_or_tear(self):
+        # Probe (2026-12-23): save_snapshot used one deterministic tmp
+        # name, so 8 threads saving the same path renamed each other's
+        # tmp away -- 7/240 saves crashed FileNotFoundError despite the
+        # thread-safe claim. Unique tmp + serialized save must make
+        # every save succeed and leave one valid snapshot, no residue.
+        store = DurableMemoryStore()
+        for i in range(300):
+            store.add_memory(MemoryItem(
+                id=f"mem_{i}", text="checkout gateway pool " * 50,
+                source_agent="investigator", shared=True))
+        errors = []
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "snap.json")
+
+            def saver():
+                try:
+                    for _ in range(30):
+                        store.save_snapshot(path)
+                except Exception as e:  # noqa: BLE001 - asserted below
+                    errors.append(e)
+
+            threads = [threading.Thread(target=saver) for _ in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(errors, [])
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(len(json.load(f)["memories"]), 300)
+            self.assertEqual(os.listdir(d), ["snap.json"])  # no tmp residue
+            back = DurableMemoryStore.load_snapshot(path)
+            self.assertEqual(len(back.shared_memories()), 300)
+
     def test_bulk_load_is_not_quadratic_and_index_survives_restore(self):
         # Probe (bench.py): duplicate checks rebuilt the full
         # canonical-key set per write -- 5,000 memories took ~43s.

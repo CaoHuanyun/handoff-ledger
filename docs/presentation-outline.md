@@ -1,10 +1,10 @@
 # Handoff Ledger — Presentation outline (ContextCon submission upload)
 
-> Status: DRAFT for approval, not published. HackerEarth submission guide
+> Status: rendered as docs/presentation.html (10 slides, print-ready); upload pending submission. Repo public: https://github.com/CaoHuanyun/handoff-ledger ; demo video 72s recorded, upload URL pending. HackerEarth submission guide
 > requires: demo video (<5 min) + **presentation upload** + demo link +
 > public repo URL (documentation optional). This outline is the
 > presentation; every number below matches the verified local run
-> (2026-12-23) and the 72/100 blind-review facts. No cloud claim:
+> (2026-12-23) and the 74/100 blind-review facts. No cloud claim:
 > Meko Cloud datapack creation is down upstream (#589); verified on the
 > official self-hosted Meko binary 1.20261215.0, local. 中文对照见每页末行。
 
@@ -39,11 +39,11 @@
    thread, re-measured every run, exact chars vary with timestamps —
    demo magnitude, not a real-world saving claim.
    中文：数字为合成口径、每跑重测，不冒充真实节省。
-8. **Technical (20%)** — 202 offline tests pass, stdlib only, $0 to
+8. **Technical (20%)** — 203 offline tests pass, stdlib only, $0 to
    reproduce; CLI asserts the known-pattern invariant and exits
    non-zero rather than faking success; durable store with atomic
    snapshots, tampered snapshot rejected; audit export escaped, no JS.
-   中文：202 测、零依赖、失败响亮退出。
+   中文：203 测、零依赖、失败响亮退出。
 9. **Honest boundary** — Self-hosted local Meko verified; cloud
    datapack creation down upstream (#589), retried daily, same code
    path env-switchable. Agents are deterministic scripts (model-body

@@ -92,7 +92,7 @@ second domain, decided by a different agent from shared memory alone.
 | Impact / usefulness (25%) | Second ticket `known-pattern` + `--refund` shared-precedent decision + measured trace-vs-raw numbers | 第二票命中共享记忆 + 退款场景先例决策 + 实测轨迹/原始回放对比 |
 | Technical execution (20%) | `python3 -m unittest discover -s tests` (stdlib only, offline); `--json`/`--html` audit exports; durable thread-safe snapshot store + synthetic scale bench (`python3 bench.py`) | 离线零依赖测试全套；JSON/HTML 审计导出；持久化并发快照存储+合成规模 bench |
 | Innovation (15%) | Rejected options with reasons are first-class shared context in every brief line | 被否方案及理由是一等共享上下文，每行 brief 可见 |
-| Presentation (10%) | This 3-minute quickstart with expected output; `docs/demo-script.md` (<5 min); `docs/presentation-outline.md` (10-slide upload outline); `docs/architecture.svg` one-page diagram | 本页 3 分钟快速上手含预期输出；演示脚本 <5 分钟；一页架构图 |
+| Presentation (10%) | This 3-minute quickstart with expected output; `docs/demo-script.md` (<5 min); `docs/presentation.html` (10-slide presentation, print-ready) + `docs/presentation-outline.md`; `docs/architecture.svg` one-page diagram | 本页 3 分钟快速上手含预期输出；演示脚本 <5 分钟；一页架构图 |
 
 ## Real vs synthetic vs pending
 
@@ -125,7 +125,7 @@ python3 run_meko_story.py   # fresh datapack, asserts known-pattern
 python3 verify_live.py      # per-method check + counts reconciliation
 ```
 
-202 tests pass offline (`python3 -m unittest discover -s tests`).
+203 tests pass offline (`python3 -m unittest discover -s tests`).
 
 ## Layout
 
@@ -141,4 +141,4 @@ python3 verify_live.py      # per-method check + counts reconciliation
 - `handoff_ledger/meko_live.py` — REST/MCP live client (env-switchable local/cloud)
 - `run_meko_story.py` / `verify_live.py` — end-to-end story / per-method verification on a real datapack
 - `bench.py` — synthetic scale bench (5,000 memories, labelled synthetic)
-- `docs/` — architecture, scoring map, <5-minute demo script
+- `docs/` — architecture, scoring map, <5-minute demo script, presentation.html (10 slides)

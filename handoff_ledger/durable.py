@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import threading
 from dataclasses import asdict
 
@@ -93,15 +94,42 @@ class DurableMemoryStore(LocalMemoryStore):
             }
 
     def save_snapshot(self, path: str) -> None:
-        data = json.dumps(self.snapshot_dict(), ensure_ascii=False,
-                          sort_keys=True)
-        directory = os.path.dirname(os.path.abspath(path))
-        tmp = os.path.join(directory, f".{os.path.basename(path)}.tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)  # atomic: old or new, never torn
+        # Serialized with every other public operation: concurrent saves
+        # (or a save racing a restore) must not interleave. The tmp file
+        # is unique per save (mkstemp), so even two store instances or
+        # processes saving to the same path cannot rename each other's
+        # tmp away mid-write (previously a shared deterministic tmp name
+        # made concurrent saves crash with FileNotFoundError).
+        with self._lock:
+            data = json.dumps(self.snapshot_dict(), ensure_ascii=False,
+                              sort_keys=True)
+            directory = os.path.dirname(os.path.abspath(path))
+            fd, tmp = tempfile.mkstemp(
+                dir=directory,
+                prefix=f".{os.path.basename(path)}.", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp, path)  # atomic: old or new, never torn
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
+            # fsync the directory so the rename itself survives a crash,
+            # not just the file contents. Best-effort: some filesystems
+            # refuse directory fsync, and the snapshot is already valid.
+            try:
+                dir_fd = os.open(directory, os.O_RDONLY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            except OSError:
+                pass
 
     @classmethod
     def load_snapshot(cls, path: str) -> "DurableMemoryStore":
@@ -110,14 +138,17 @@ class DurableMemoryStore(LocalMemoryStore):
         return store
 
     def restore_snapshot(self, path: str) -> None:
-        with open(path, encoding="utf-8") as f:
-            raw = f.read()
-        try:
-            snap = json.loads(raw)
-        except json.JSONDecodeError as e:
-            raise ValueError(f"snapshot is not valid JSON: {e}") from e
-        rebuilt = _rebuild(snap)  # raises ValueError; self untouched
+        # Whole operation under the lock: a concurrent add/promote must
+        # land either entirely before the restore (and be replaced) or
+        # entirely after it, never be silently lost mid-swap.
         with self._lock:
+            with open(path, encoding="utf-8") as f:
+                raw = f.read()
+            try:
+                snap = json.loads(raw)
+            except json.JSONDecodeError as e:
+                raise ValueError(f"snapshot is not valid JSON: {e}") from e
+            rebuilt = _rebuild(snap)  # raises ValueError; self untouched
             self._memories = rebuilt._memories
             self._knowledge = rebuilt._knowledge
             self._artifacts = rebuilt._artifacts
