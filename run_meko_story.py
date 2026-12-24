@@ -8,8 +8,8 @@ live transport, in a FRESH datapack so counts/decisions are exact.
 Prints readback evidence: datapack counts before/after, decisions,
 shared memories, second-ticket choice. Asserts known-pattern.
 
-Local self-hosted (official Apache-2.0 binary, while Meko Cloud
-datapack creation is down, yugabyte/meko#589):
+Local self-hosted (official Apache-2.0 binary; Meko Cloud datapack
+created 2026-12-25, per-method cloud verification pending):
   MEKO_REST_BASE=http://127.0.0.1:7777/api/v1 \
   MEKO_MCP_URL=http://127.0.0.1:7777/mcp \
   python3 run_meko_story.py

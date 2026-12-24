@@ -28,7 +28,7 @@
 <text x="730" y="264" fill="#9fb0cc" font-size="12">cold-start brief: decision,</text>
 <text x="730" y="282" fill="#9fb0cc" font-size="12">evidence, rejected + why</text>
 <path d="M660 258 H710" stroke="#7aa2ff" stroke-width="2" marker-end="url(#a)"/>
-<text x="30" y="350" fill="#9fb0cc" font-size="12">Local build: deterministic agents + durable snapshot store (thread-safe, atomic JSON) · Verified end-to-end on self-hosted Meko 1.20261215.0 (local); cloud pending upstream #589</text>
+<text x="30" y="350" fill="#9fb0cc" font-size="12">Local build: deterministic agents + durable snapshot store (thread-safe, atomic JSON) · Verified end-to-end on self-hosted Meko 1.20261215.0 (local); cloud datapack created 2026-12-25, per-method cloud verification pending</text>
 <text x="30" y="374" fill="#9fb0cc" font-size="12">Run: python3 -m handoff_ledger.cli · second domain: --refund · audit page: --html</text>
 </g>
 <defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0 0 L7 3 L0 6 Z" fill="#7aa2ff"/></marker></defs>

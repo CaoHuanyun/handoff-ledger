@@ -5811,7 +5811,8 @@ class JudgeQuickstartTest(unittest.TestCase):
         first = "\n".join(text.splitlines()[:24])
         for needle in ("https://youtu.be/ZAXPusjomIE",
                        "python3 -m handoff_ledger.cli",
-                       "Honest limits", "local, not",
+                       "Honest limits", "local,",
+                       "cloud datapack created 2026-12-25",
                        "![Handoff Ledger architecture",
                        "](docs/architecture.svg)"):
             self.assertIn(needle, first, needle)

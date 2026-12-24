@@ -27,9 +27,10 @@ import urllib.request
 from .meko_adapter import TransportError
 
 # Env override allows the open-source local server (127.0.0.1:7777)
-# as an equivalent-verification path while Meko Cloud datapack
-# creation is down (yugabyte/meko#589, since 2026-12-22). Local
-# runs must be reported as local, never as cloud live.
+# as an equivalent-verification path. The Meko Cloud datapack was
+# created 2026-12-25 after yugabyte/meko#589 cleared; per-method
+# cloud verification is pending. Local runs must be reported as
+# local, never as cloud live.
 REST_BASE = os.environ.get(
     "MEKO_REST_BASE", "https://api.mekodata.ai/api/v1").rstrip("/")
 MCP_URL = os.environ.get("MEKO_MCP_URL", "https://mcp.mekodata.ai/mcp")

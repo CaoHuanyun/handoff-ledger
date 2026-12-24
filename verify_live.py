@@ -28,7 +28,7 @@ def probe_decision(memory_id):
     # rejected must be {option, reason} entries: the old ["no"] string
     # list is refused by record_decision validation, so the live run
     # would crash mid-verification (after spending quota on the earlier
-    # methods) the first time the cloud datapack path works again.
+    # methods) when the pending cloud verification run happens.
     return Decision(
         agent="verify", question="probe?", choice="yes",
         evidence=["verify_live"],

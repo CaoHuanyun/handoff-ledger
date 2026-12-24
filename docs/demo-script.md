@@ -2,10 +2,12 @@
 
 Live Meko wiring is verified on the official self-hosted binary
 1.20261215.0 (local, 2026-12-23); say on camera it is self-hosted
-local while Meko Cloud datapack creation is down upstream (#589).
-Never present the offline stand-in as Meko. If asked about the cloud fault, one honest
-line: "Meko Cloud datapack creation is down upstream (#589); we
-verified against self-hosted Meko and retry the cloud daily." Deterministic demo = identical
+local; the Meko Cloud datapack was created 2026-12-25 and per-method
+cloud verification is pending. Never present the offline stand-in as
+Meko. If asked about the cloud, one honest line: "The cloud datapack
+was created on 2026-12-25 once the upstream fault cleared; per-method
+cloud verification is pending, and the story you see ran on
+self-hosted Meko, labelled local." Deterministic demo = identical
 trace every take. Terminal font large; commands below are exact. Run from the repo root
 (`app/` in the working tree). Command sequence rehearsed 2026-12-23
 11:12 CST without recording: story 7.5s exit 0, --refund 0.6s exit 0,

@@ -319,7 +319,7 @@ class MekoAdapterTest(unittest.TestCase):
         # adapter codec validated types, so a record with
         # shared="false" was silently returned as a SHARED memory --
         # private context published by shape drift, exactly when the
-        # cloud datapack path (#589) comes back. Malformed own-marker
+        # cloud datapack path is used. Malformed own-marker
         # records / non-list items / non-object JSON responses also
         # crashed with KeyError/AttributeError or silently yielded [].
         import json as _json

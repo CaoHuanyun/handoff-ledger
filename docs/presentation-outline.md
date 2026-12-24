@@ -6,9 +6,10 @@
 > pending the logged-in form readback — both are prepared regardless.
 > This outline is the
 > presentation; every number below matches the verified local run
-> (2026-12-23) and the blind-review facts. No cloud claim:
-> Meko Cloud datapack creation is down upstream (#589); verified on the
-> official self-hosted Meko binary 1.20261215.0, local. 中文对照见每页末行。
+> (2026-12-23) and the blind-review facts. Cloud datapack created
+> 2026-12-25, per-method cloud verification pending (no cloud run
+> claimed yet); verified on the official self-hosted Meko binary
+> 1.20261215.0, local. 中文对照见每页末行。
 
 1. **Title** — Handoff Ledger: every agent decision shows its work.
    ContextCon theme 07 (Show Your Work). One line: decisions, evidence
@@ -29,10 +30,10 @@
    artifacts, decision traces. Fresh datapack end-to-end: counts
    memory 0->4, knowledge 0->3, collective 0->1; 4 decisions read back;
    1 shared memory read back; 23 budgeted calls. Verified end-to-end on
-   self-hosted local Meko 1.20261215.0 (labelled local); Meko Cloud
-   datapack creation is blocked upstream (yugabyte/meko#589) — see
-   Honest boundary.
-   中文：六原语一则故事全用上，counts/回读/call 数均为自托管本地版 Meko 实测（标注 local）；云端建包上游故障 #589，见诚实边界页。
+   self-hosted local Meko 1.20261215.0 (labelled local); cloud
+   datapack created 2026-12-25, per-method cloud verification
+   pending — see Honest boundary.
+   中文：六原语一则故事全用上，counts/回读/call 数均为自托管本地版 Meko 实测（标注 local）；云端包已于 2026-12-25 建成、逐方法云验证待跑，见诚实边界页。
 5. **The beat** — Ticket 2, new region, same incident:
    `known-pattern: checkout 5xx` from promoted shared memory.
    "Never solve it twice." Cold-start second-shift brief from shared
@@ -66,15 +67,16 @@
    non-zero rather than faking success; durable store with atomic
    snapshots, tampered snapshot rejected; audit export escaped, no JS.
    中文：232 测、零依赖、失败响亮退出。
-11. **Honest boundary** — Self-hosted local Meko verified; cloud
-   datapack creation down upstream (#589), retried daily, same code
-   path env-switchable. Agents are deterministic scripts (model-body
+11. **Honest boundary** — Self-hosted local Meko verified; Meko
+   Cloud datapack created 2026-12-25 after upstream #589 cleared,
+   per-method cloud verification pending, same code path
+   env-switchable. Agents are deterministic scripts (model-body
    OpenAI-compatible LLM adapter implemented + fake-transport
    tested, live run pending API key). Two upstream gaps disclosed:
    semantic search miss worked around via readback merge; no artifact
    list tool in MCP — datapack-side artifact index implemented and
    unit-tested cross-session, live re-verification pending.
-   中文：本地版实证、云端故障如实、LLM适配器已实现待key真跑、两个上游缺口披露。
+   中文：本地版实证；云端包已于 2026-12-25 建成（#589 已解除），逐方法云验证待跑；LLM适配器已实现待key真跑、两个上游缺口披露。
 12. **Close — Presentation (10%)** — Every agent remembers. Every decision shows its work.
     Repo URL + `python3 -m handoff_ledger.cli --help` (3-minute judge
     quickstart with expected output in README).

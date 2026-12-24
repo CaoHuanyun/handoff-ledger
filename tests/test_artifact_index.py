@@ -6,7 +6,8 @@ a NEW transport instance (new session) over the same datapack state
 must list artifacts written by the previous session. This fake
 client simulates only the MCP tool shapes the transport uses --
 it makes no live-Meko claim; live re-verification is pending the
-cloud #589 fix / local server restart (README honest boundary).
+cloud verification run / local server restart (README honest
+boundary).
 """
 import json
 import os

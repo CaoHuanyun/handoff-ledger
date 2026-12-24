@@ -22,11 +22,11 @@ anything learned, promoting to shared only when it generalises.
 
 | Criterion | Weight | How this design earns it | Remaining gap |
 |---|---|---|---|
-| Meko usage | 30% | All six primitives used in one story; promotion private→shared is a visible beat; decision traces are the product, not a log | Verified end-to-end on self-hosted Meko 1.20261215.0 local 2026-12-23 (run_meko_story.py, counts reconciled); cloud datapack pending upstream #589 |
+| Meko usage | 30% | All six primitives used in one story; promotion private→shared is a visible beat; decision traces are the product, not a log | Verified end-to-end on self-hosted Meko 1.20261215.0 local 2026-12-23 (run_meko_story.py, counts reconciled); cloud datapack created 2026-12-25, per-method cloud verification pending |
 | Impact / usefulness | 25% | Incident handoff is a real, costly pain; second-occurrence + cold-start brief are measurable wins; three domains (incident/refund/access) + abstention on dissimilar precedents + measured generalization eval with naive/abstain baselines | No real user/ticket data yet; numbers synthetic-labelled; eval suite hand-written (same author) |
 | Technical execution | 20% | Stdlib-only, deterministic, tested invariants, audit JSON/HTML, durable thread-safe snapshot store (atomic save, invariant-checked restore), indexed canonical-key checks (5,000-memory synthetic bench: build ~1.8s vs ~43s before indexing) | LLM adapter implemented (fake-transport tested), live run pending API key; demo bodies deterministic |
 | Innovation | 15% | Rejected-options-with-reasons as first-class shared context; audit brief generated from traces alone | Must differentiate from generic "shared memory demo" entries |
-| Presentation | 10% | One story arc, before/after context-size number, 12-slide presentation (docs/presentation.html), 3-minute judge quickstart with expected output | 72s demo video published (https://youtu.be/ZAXPusjomIE); public repo live at 232-test commit c827a8b9 with Apache-2.0 LICENSE |
+| Presentation | 10% | One story arc, before/after context-size number, 12-slide presentation (docs/presentation.html), 3-minute judge quickstart with expected output | 72s demo video published (https://youtu.be/ZAXPusjomIE); public repo live, 232 tests, Apache-2.0 LICENSE |
 
 ## Token/context metric (theme 08 flavour, supporting evidence)
 
