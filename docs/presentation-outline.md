@@ -28,8 +28,11 @@
    conversations, memory, shared (collective) memory, knowledge,
    artifacts, decision traces. Fresh datapack end-to-end: counts
    memory 0->4, knowledge 0->3, collective 0->1; 4 decisions read back;
-   1 shared memory read back; 23 budgeted calls.
-   中文：六原语一则故事全用上，counts/回读/call 数均为实测。
+   1 shared memory read back; 23 budgeted calls. Verified end-to-end on
+   self-hosted local Meko 1.20261215.0 (labelled local); Meko Cloud
+   datapack creation is blocked upstream (yugabyte/meko#589) — see
+   Honest boundary.
+   中文：六原语一则故事全用上，counts/回读/call 数均为自托管本地版 Meko 实测（标注 local）；云端建包上游故障 #589，见诚实边界页。
 5. **The beat** — Ticket 2, new region, same incident:
    `known-pattern: checkout 5xx` from promoted shared memory.
    "Never solve it twice." Cold-start second-shift brief from shared

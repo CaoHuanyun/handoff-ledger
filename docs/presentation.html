@@ -22,8 +22,8 @@ a{color:#7fd4ff}
 <li>Approver reads the decision trace, not the chat.</li><li>Rejected options are first-class shared context.</li></ul>
 <p class="zh">中文：私有记忆按属主隔离，晋升是进共享上下文的唯一闸门。</p></section>
 <section class="slide"><h2>Meko at the core (30%)</h2><p>Six primitives in one story: conversations, memory, shared (collective) memory, knowledge, artifacts, decision traces.</p>
-<p>Fresh datapack end-to-end: counts memory <span class="num">0&rarr;4</span>, knowledge <span class="num">0&rarr;3</span>, collective <span class="num">0&rarr;1</span>; 4 decisions read back; 1 shared memory read back; 23 budgeted calls.</p>
-<p class="zh">中文：六原语一则故事全用上，counts/回读/call 数均为实测。</p></section>
+<p>Fresh datapack end-to-end: counts memory <span class="num">0&rarr;4</span>, knowledge <span class="num">0&rarr;3</span>, collective <span class="num">0&rarr;1</span>; 4 decisions read back; 1 shared memory read back; 23 budgeted calls. Verified end-to-end on self-hosted local Meko 1.20261215.0 (labelled local); Meko Cloud datapack creation is blocked upstream (yugabyte/meko#589) — see Honest boundary.</p>
+<p class="zh">中文：六原语一则故事全用上，counts/回读/call 数均为自托管本地版 Meko 实测（标注 local）；云端建包上游故障 #589，见诚实边界页。</p></section>
 <section class="slide"><h2>The beat</h2><p>Ticket 2, new region, same incident: <code>known-pattern: checkout 5xx</code> from promoted shared memory. &ldquo;Never solve it twice.&rdquo;</p>
 <p>Cold-start second-shift brief from shared context alone, zero conversation history.</p>
 <p class="zh">中文：第二票命中共享记忆；冷启动班次只靠共享上下文出 brief。</p></section>
