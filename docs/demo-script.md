@@ -1,4 +1,4 @@
-# Demo video script (<5 min) — DRAFT, needs approval before recording
+# Demo video script (<5 min) — 72s cut published: https://youtu.be/ZAXPusjomIE ; this is the full live/Final-Demo-Day version
 
 Live Meko wiring is verified on the official self-hosted binary
 1.20261215.0 (local, 2026-12-23); say on camera it is self-hosted
@@ -51,6 +51,13 @@ story-chronology order against a screen that shows the reverse.
    chars (~82% less); refund ~0.9k vs 10,800 (~91.6% less; exact trace chars vary with timestamps — read the screen, not this script). Close:
    "Every agent remembers. Every decision shows its work."
    End card: repo URL + `python3 -m handoff_ledger.cli --help`.
+
+Optional beats if time (live version): third domain
+`python3 -m handoff_ledger.cli --access` (similar read-only request
+approved with constraints; permanent write/delete escalates —
+precedent must not stretch), then `python3 -m handoff_ledger.cli
+--eval` (18/18 FP=0 vs naive-keyword 11/18 FP=7; held-out 12/12;
+adversarial negation-scope 51/51; synthetic, labelled on screen).
 
 Fallbacks: if a run errors on camera, stop and fix — the CLI asserts
 the known-pattern invariant and exits non-zero rather than faking

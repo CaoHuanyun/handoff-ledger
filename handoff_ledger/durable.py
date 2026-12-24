@@ -16,7 +16,13 @@ LocalMemoryStore) and adds:
   tampered snapshot (ghost memory citation, private-memory citation
   by another agent, duplicate id) is refused by the same invariants
   as live writes, and a failed restore leaves the current store
-  untouched (build-then-swap).
+  untouched (build-then-swap);
+- a SHA-256 integrity digest over the canonical payload, verified
+  before rebuild, so a hand edit that keeps every invariant (e.g.
+  rewriting an artifact's content or a decision's choice) is also
+  refused. This is corruption/hand-edit detection, not a signature:
+  anyone who can rewrite the file can recompute the digest, so it
+  does not authenticate the writer.
 
 This is the local durability story. In production the Meko datapack
 (Postgres-in-context) owns durability; the snapshot format here is a
@@ -24,6 +30,7 @@ portable export, not a second source of truth.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -33,7 +40,54 @@ from dataclasses import asdict
 from .memory_store import LocalMemoryStore
 from .models import Artifact, Decision, KnowledgeDoc, MemoryItem
 
-_SNAPSHOT_VERSION = 1
+_SNAPSHOT_VERSION = 2
+# Restore must refuse an oversized file BEFORE reading it whole: the
+# digest/invariant checks run after the read, so an unbounded read()
+# let a padded/corrupt multi-GB "snapshot" exhaust memory before any
+# refusal (probe: a valid snapshot + 20 MiB trailing whitespace loaded
+# fine). 16 MiB is far above the 5,000-memory bench snapshot (~1 MiB).
+# save_snapshot enforces the same cap so it never writes a snapshot
+# its own loader would refuse.
+MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
+_SNAPSHOT_KEYS = {"version", "memories", "knowledge", "artifacts",
+                  "decisions", "integrity_sha256"}
+
+
+def _integrity_digest(payload: dict) -> str:
+    try:
+        canonical = json.dumps(payload, ensure_ascii=False,
+                               sort_keys=True,
+                               separators=(",", ":"), allow_nan=False)
+    except RecursionError as e:
+        # A snapshot nested deep enough to parse but not to
+        # re-serialize must be refused as ValueError like every
+        # other corrupt snapshot, not crash restore (probe).
+        raise ValueError(
+            "snapshot refused: JSON nesting too deep") from e
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _strict_object(pairs):
+    # Duplicate keys: Python's parser silently keeps the LAST value,
+    # other parsers may keep the first -- a snapshot could present one
+    # payload to an external reader and another to this loader while
+    # the digest (computed over the parsed, last-wins payload) still
+    # verifies here (probe: {"version": 999, "version": 2, ...} was
+    # accepted as version 2). Ambiguous snapshots are refused whole.
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(
+                f"snapshot refused: duplicate JSON key {key!r}")
+        obj[key] = value
+    return obj
+
+
+def _reject_constant(name):
+    # Bare NaN/Infinity/-Infinity are Python extensions, not JSON;
+    # strict parsers reject them, so a snapshot carrying one is not
+    # the portable export it claims to be.
+    raise ValueError(f"snapshot refused: non-JSON constant {name}")
 
 
 class DurableMemoryStore(LocalMemoryStore):
@@ -85,13 +139,15 @@ class DurableMemoryStore(LocalMemoryStore):
     # -- snapshot -------------------------------------------------------
     def snapshot_dict(self) -> dict:
         with self._lock:
-            return {
+            payload = {
                 "version": _SNAPSHOT_VERSION,
                 "memories": [asdict(m) for m in self._memories.values()],
                 "knowledge": [asdict(d) for d in self._knowledge.values()],
                 "artifacts": [asdict(a) for a in self._artifacts.values()],
                 "decisions": [asdict(d) for d in self._decisions],
             }
+            return {**payload,
+                    "integrity_sha256": _integrity_digest(payload)}
 
     def save_snapshot(self, path: str) -> None:
         # Serialized with every other public operation: concurrent saves
@@ -102,7 +158,11 @@ class DurableMemoryStore(LocalMemoryStore):
         # made concurrent saves crash with FileNotFoundError).
         with self._lock:
             data = json.dumps(self.snapshot_dict(), ensure_ascii=False,
-                              sort_keys=True)
+                              sort_keys=True, allow_nan=False)
+            if len(data.encode("utf-8")) > MAX_SNAPSHOT_BYTES:
+                raise ValueError(
+                    f"snapshot exceeds {MAX_SNAPSHOT_BYTES} bytes; "
+                    "refusing to write a snapshot restore would reject")
             directory = os.path.dirname(os.path.abspath(path))
             fd, tmp = tempfile.mkstemp(
                 dir=directory,
@@ -142,11 +202,23 @@ class DurableMemoryStore(LocalMemoryStore):
         # land either entirely before the restore (and be replaced) or
         # entirely after it, never be silently lost mid-swap.
         with self._lock:
-            with open(path, encoding="utf-8") as f:
-                raw = f.read()
+            with open(path, "rb") as f:
+                raw_bytes = f.read(MAX_SNAPSHOT_BYTES + 1)
+            if len(raw_bytes) > MAX_SNAPSHOT_BYTES:
+                raise ValueError(
+                    f"snapshot exceeds {MAX_SNAPSHOT_BYTES} bytes; "
+                    "refused without parsing")
             try:
-                snap = json.loads(raw)
-            except json.JSONDecodeError as e:
+                raw = raw_bytes.decode("utf-8")
+            except UnicodeDecodeError as e:
+                raise ValueError(f"snapshot is not UTF-8 text: {e}") from e
+            try:
+                snap = json.loads(raw, object_pairs_hook=_strict_object,
+                                  parse_constant=_reject_constant)
+            except (json.JSONDecodeError, RecursionError) as e:
+                # RecursionError: 20k-deep nesting is not valid
+                # snapshot JSON for this loader; refuse as
+                # ValueError, live store untouched (probe).
                 raise ValueError(f"snapshot is not valid JSON: {e}") from e
             rebuilt = _rebuild(snap)  # raises ValueError; self untouched
             self._memories = rebuilt._memories
@@ -160,8 +232,17 @@ class DurableMemoryStore(LocalMemoryStore):
 
 
 def _rebuild(snap) -> LocalMemoryStore:
-    if type(snap) is not dict or snap.get("version") != _SNAPSHOT_VERSION:
-        raise ValueError("unsupported snapshot version")
+    # Exact key set + plain-int version: True/1.0 == 1 and extra keys
+    # used to slip past, and a digest-less (v1 or stripped) snapshot
+    # must not be accepted as if it were integrity-checked.
+    if type(snap) is not dict or set(snap) != _SNAPSHOT_KEYS \
+            or type(snap.get("version")) is not int \
+            or snap["version"] != _SNAPSHOT_VERSION:
+        raise ValueError("unsupported snapshot version or shape")
+    payload = {k: snap[k] for k in _SNAPSHOT_KEYS - {"integrity_sha256"}}
+    if snap["integrity_sha256"] != _integrity_digest(payload):
+        raise ValueError("snapshot integrity digest mismatch "
+                         "(corrupt or hand-edited snapshot refused)")
     for key in ("memories", "knowledge", "artifacts", "decisions"):
         if type(snap.get(key)) is not list:
             raise ValueError(f"snapshot {key} must be a list")

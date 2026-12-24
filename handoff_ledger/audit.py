@@ -319,10 +319,16 @@ def _created_display(value) -> str:
     # still quoted them verbatim -- "d1 at True" / "at nan" /
     # "at not-a-date" is a provenance claim outside the domain
     # (probe, same class as invalid confidence/sha256/counts).
-    if _created_epoch(value) is None:
+    epoch = _created_epoch(value)
+    if epoch is None:
         return "invalid; see JSON export"
-    return _fit_esc(value.strip() if type(value) is str else value,
-                    200)
+    # A bare epoch float ("at 1798098911.229975") is provenance an
+    # auditor cannot read as a time (probe); show ISO-8601 UTC first
+    # and keep the exact stored value beside it for trace tie-back.
+    iso = datetime.fromtimestamp(epoch, timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+    raw = _fit_esc(value.strip() if type(value) is str else value, 200)
+    return f"{iso} (epoch {raw})"
 
 
 def _confidence(value) -> str:
@@ -1493,6 +1499,8 @@ def render_audit_html(result: dict) -> str:
                 trace=trace_n, raw=raw_n, pct=pct_text,
                 note=_fit_esc(ctx.get("note", "")))
     return ("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width, "
+            "initial-scale=1\">"
             "<title>Handoff Ledger audit</title></head><body>"
             "<h1>Handoff Ledger -- decision audit</h1>"
             + top_invalid + metric + "".join(rows)

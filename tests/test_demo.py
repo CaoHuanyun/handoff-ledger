@@ -3156,10 +3156,16 @@ class AuditCreatedAtValidityTest(unittest.TestCase):
                 dict(base, created_at=bad)], "context_chars": {}})
             self.assertIn("d1 at invalid; see JSON export", page,
                           repr(bad))
-        for good, shown in ((1000.0, "1000.0"), (0, "0"),
-                            ("1782864000", "1782864000"),
-                            (" 2026-06-01T00:00:00+00:00 ",
-                             "2026-06-01T00:00:00+00:00")):
+        # Valid stamps render ISO-8601 UTC first (auditor-readable)
+        # with the exact stored value kept as "(epoch ...)".
+        for good, shown in (
+                (1000.0, "1970-01-01T00:16:40Z (epoch 1000.0)"),
+                (0, "1970-01-01T00:00:00Z (epoch 0)"),
+                ("1782864000",
+                 "2026-07-01T00:00:00Z (epoch 1782864000)"),
+                (" 2026-06-01T00:00:00+00:00 ",
+                 "2026-06-01T00:00:00Z "
+                 "(epoch 2026-06-01T00:00:00+00:00)")):
             page = render_audit_html({"decisions": [
                 dict(base, created_at=good)], "context_chars": {}})
             self.assertIn(f"d1 at {shown};", page, repr(good))
@@ -3222,7 +3228,7 @@ class AuditBlankRequiredFieldsTest(unittest.TestCase):
             "context_chars": {}})
         self.assertIn("<h2>invalid; see JSON export</h2>", page)
         self.assertIn("<b>Decision:</b> invalid; see JSON export at "
-                      "1000.0;", page)
+                      "1970-01-01T00:16:40Z (epoch 1000.0);", page)
         self.assertIn("<b>Memories consulted:</b> invalid; see JSON "
                       "export, invalid; see JSON export</p>", page)
         self.assertIn("<p><b>Q:</b> invalid; see JSON export</p>", page)
@@ -3290,7 +3296,10 @@ class AuditCoherenceDuplicatesTest(unittest.TestCase):
             base, id="d9", created_at=1000.0, evidence=["log"],
             rejected=[{"option": "scale", "reason": "costly"}],
             memory_ids_used=["m1"])], "context_chars": {}})
-        self.assertIn("<b>Decision:</b> d9 at 1000.0;", page)
+        self.assertIn("<b>Decision:</b> d9 at 1970-01-01T00:16:40Z "
+                      "(epoch 1000.0);", page)
+        # Audit page must be readable on a phone-width screen too.
+        self.assertIn('name="viewport"', page)
         self.assertIn("<p><b>Choice:</b> rollback (confidence 0.5)</p>",
                       page)
         self.assertIn("<li>scale -- costly</li>", page)
@@ -5793,6 +5802,21 @@ class JudgeQuickstartTest(unittest.TestCase):
                        "Decisions recorded: 4",
                        "Real vs synthetic vs pending"):
             self.assertIn(needle, text, needle)
+        # Judge first screen (2026-12-24): one-minute value, video, run
+        # command, honest boundary and the architecture diagram must
+        # precede the dense status paragraph (video/quickstart were
+        # ~60 lines down; the svg was only mentioned, never embedded).
+        self.assertLess(text.index("## In one minute"),
+                        text.index("**ContextCon: Remember Everything**"))
+        first = "\n".join(text.splitlines()[:24])
+        for needle in ("https://youtu.be/ZAXPusjomIE",
+                       "python3 -m handoff_ledger.cli",
+                       "Honest limits", "local, not",
+                       "![Handoff Ledger architecture",
+                       "](docs/architecture.svg)"):
+            self.assertIn(needle, first, needle)
+        self.assertTrue(os.path.exists(os.path.join(
+            os.path.dirname(readme), "docs", "architecture.svg")))
 
     def test_refund_scenario_reachable_from_cli(self):
         # Probe (untested judge path): the second scenario existed only
@@ -5840,3 +5864,46 @@ class JudgeQuickstartTest(unittest.TestCase):
                        "rejected: re-ask the customer for proof",
                        "evidence:"):
             self.assertIn(needle, text, needle)
+
+    def test_presentation_print_readable_and_links_clickable(self):
+        # Probe (judge path): presentation.html was dark-bg/near-white
+        # text with a print block that only set page breaks. Browsers
+        # drop backgrounds when printing by default, so a printed/PDF
+        # upload was near-white text on white paper (contrast ~1.16),
+        # and the repo/video URLs were plain text, not links.
+        import os
+        import re
+        docs = os.path.join(os.path.dirname(__file__), "..", "docs")
+        with open(os.path.join(docs, "presentation.html"),
+                  encoding="utf-8") as f:
+            html = f.read()
+        self.assertEqual(html.count('class="slide"'), 12)
+        # Judge on a phone (2026-12-24): audit page got a viewport at
+        # 16:01 but the deck did not, so mobile browsers rendered the
+        # 92vh/3rem slides at desktop layout width, zoomed out.
+        self.assertIn('name="viewport"', html)
+        self.assertIn("@media (max-width:640px)", html)
+        print_css = re.search(r"@media print\{(.+)\}\s*</style>",
+                              html, re.S).group(1)
+        self.assertIn("background:#fff", print_css)
+        self.assertIn("color:#111", print_css)
+        for url in ("https://github.com/CaoHuanyun/handoff-ledger",
+                    "https://youtu.be/ZAXPusjomIE"):
+            self.assertIn('href="%s"' % url, html, url)
+        with open(os.path.join(docs, "presentation-outline.md"),
+                  encoding="utf-8") as f:
+            outline = f.read()
+        # Outline numbers must match the deck, not an older run.
+        self.assertIn("51-case adversarial negation-scope", outline)
+        self.assertIn("set 51/51", outline)
+        self.assertNotIn("set 18/18", outline)
+        # Scoring-dimension labels (2026-12-24): Meko/Impact/Technical
+        # slides carried their weights but Innovation (15%) and
+        # Presentation (10%) were unlabelled in deck and outline, so a
+        # judge scanning the deck could not map two of five criteria.
+        for needle in ("Scoring map", "Meko usage 30%", "Impact 25%",
+                       "Technical 20%", "Innovation (15%)",
+                       "Presentation (10%)"):
+            self.assertIn(needle, html, needle)
+            self.assertIn(needle.replace(" (", " (").replace(
+                "Meko usage", "Meko usage"), outline, needle)

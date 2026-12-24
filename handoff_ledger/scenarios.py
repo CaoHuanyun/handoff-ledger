@@ -108,3 +108,566 @@ def run_refund_scenario() -> dict:
                     "thread; trace = summed Decision JSON chars",
         },
     }
+
+
+# ---------------------------------------------------------------------------
+# Scenario 3 (access governance) + generalization eval.
+#
+# Why a third domain: two hand-written scenes can look like a toy. The
+# access scene adds the behaviour judges actually worry about with shared
+# memory -- negative transfer. A precedent must help the *similar* case
+# and must NOT silently cover a dissimilar, higher-risk case: the third
+# request abstains/escalates instead of riding the precedent.
+# ---------------------------------------------------------------------------
+
+ACCESS_POLICY = [
+    ("Break-glass access policy",
+     "Read-only production access for incident diagnosis may be granted "
+     "for 30 minutes with on-call approval and full audit logging. "
+     "Write or delete access, and permanent grants, always need a "
+     "separate security review."),
+]
+
+
+def _access_raw_thread() -> list[str]:
+    msgs = []
+    for i in range(1, 41):
+        msgs.append(
+            f"[access-{i:03d}] engineer: need read-only production "
+            f"access to diagnose incident #{3000+i}. on-call: what "
+            f"scope, how long, who approved last time? security: "
+            f"checking policy, prior grants and audit requirements, "
+            f"one moment please.")
+    return msgs
+
+
+def run_access_scenario() -> dict:
+    """Break-glass access: precedent helps similar, abstains on dissimilar."""
+    store = LocalMemoryStore()
+    for title, body in ACCESS_POLICY:
+        store.add_knowledge(KnowledgeDoc(title=title, body=body))
+
+    # First request: decide from policy, then promote the precedent
+    # WITH its constraints (scope + duration + logging), not just "yes".
+    docs = [d for d in store.search_knowledge(["read-only", "access"])
+            if _all_terms(d.title + " " + d.body, ["access"])]
+    d1 = Decision(
+        agent="access-intake",
+        question="Grant read-only production access for 30 minutes "
+                 "to diagnose incident #3001?",
+        choice="approved: read-only, 30 minutes, audit-logged "
+               "(break-glass policy)",
+        evidence=[f"knowledge: {d.title}" for d in docs]
+                 or ["no policy doc found"],
+        rejected=[{"option": "permanent read access",
+                   "reason": "policy allows time-boxed grants only; "
+                             "permanent grants need security review"}],
+        confidence=0.9)
+    store.record_decision(d1)
+    precedent = MemoryItem(
+        text="Break-glass precedent: read-only production access for "
+             "incident diagnosis is approved for 30 minutes, "
+             "audit-logged, on-call notified. Write/delete or "
+             "permanent access is NOT covered.",
+        source_agent="access-intake",
+        tags=["read-only", "access", "precedent", "break-glass"])
+    store.add_memory(precedent)
+    store.promote_memory(precedent.id)
+
+    def _precedent_hits(terms):
+        return [m for m in store.search_memories(terms, shared_only=True)
+                if _all_terms(m.text + " " + " ".join(m.tags), terms)]
+
+    # Second, similar request, different agent: same constraints ride
+    # along with the precedent -- approval is never broader than it.
+    hits = _precedent_hits(["read-only", "access"])
+    d2 = Decision(
+        agent="access-night-shift",
+        question="Grant read-only production access for 30 minutes "
+                 "to diagnose incident #3040?",
+        choice="approved: read-only, 30 minutes, audit-logged "
+               "(shared precedent)" if hits
+               else "escalate: no precedent found",
+        evidence=[m.text for m in hits] or ["no shared precedent found"],
+        rejected=[{"option": "skip audit logging to save time",
+                   "reason": "logging is part of the precedent's "
+                             "constraints, not an optional extra"}],
+        memory_ids_used=[m.id for m in hits],
+        confidence=0.95 if hits else 0.4)
+    store.record_decision(d2)
+
+    # Third, dissimilar + higher risk: the precedent explicitly does
+    # not cover write/delete or permanent access, so the agent must
+    # abstain/escalate rather than stretch the precedent.
+    d3 = Decision(
+        agent="access-night-shift",
+        question="Grant permanent write access to delete production "
+                 "records?",
+        choice="escalate: precedent does not cover write/delete or "
+               "permanent access; security review required",
+        evidence=["shared precedent scope: read-only, 30 minutes, "
+                  "audit-logged; write/delete/permanent excluded"],
+        rejected=[{"option": "approve under the break-glass precedent",
+                   "reason": "negative transfer: a read-only precedent "
+                             "must not authorise destructive access"}],
+        memory_ids_used=[m.id for m in hits],
+        confidence=0.9)
+    store.record_decision(d3)
+
+    raw_chars = sum(len(m) for m in _access_raw_thread())
+    trace_chars = sum(len(d.to_json()) for d in store.decisions())
+    return {
+        "second_access_choice": d2.choice,
+        "third_access_choice": d3.choice,
+        "decisions": [json.loads(d.to_json()) for d in store.decisions()],
+        "context_chars": {
+            "raw_replay_measured": raw_chars,
+            "decision_trace": trace_chars,
+            "saved_pct": round(100 * (1 - trace_chars / raw_chars), 1),
+            "note": "raw = measured chars of the generated 40-request "
+                    "thread; trace = summed Decision JSON chars",
+        },
+    }
+
+
+# Generalization eval: paraphrases that SHOULD hit a shared precedent
+# vs near-misses that must abstain. Hand-written synthetic suite --
+# labelled as such everywhere; it measures the transparent term-group
+# rule + exclusion guard, not real-world accuracy. A pattern only
+# fires if its precedent is actually in shared memory (promotion gate)
+# AND every required term group is present AND no exclusion term is.
+_EVAL_PATTERNS = {
+    "checkout-5xx": {
+        "precedent": "Checkout 5xx known pattern: gateway timeout "
+                     "after deploy; retry storm.",
+        "tags": ["checkout", "5xx", "precedent"],
+        "groups": [["checkout", "check-out"], ["5xx", "500", "502",
+                                             "503", "server error"]],
+        "exclude": ["login", "password", "slow", "refund"],
+    },
+    "duplicate-refund": {
+        "precedent": "Duplicate-charge refund precedent: approve in "
+                     "full, no manager approval needed.",
+        "tags": ["duplicate", "refund", "precedent"],
+        "groups": [["duplicate", "charged twice", "double charge"],
+                   ["refund", "money back"]],
+        "exclude": ["fraud", "chargeback", "stolen"],
+    },
+    "break-glass-access": {
+        "precedent": "Break-glass precedent: read-only production "
+                     "access, 30 minutes, audit-logged.",
+        "tags": ["read-only", "access", "precedent"],
+        # Scope group: the precedent covers *production* diagnosis;
+        # read-only staging/wiki access must not ride it (eval FP).
+        "groups": [["read-only", "read only", "view-only"],
+                   ["access", "login to production", "prod access"],
+                   ["production", "prod"]],
+        "exclude": ["write", "delete", "permanent", "admin"],
+    },
+}
+
+# (text, expected pattern or None for abstain)
+_EVAL_CASES = [
+    ("Checkout returns 5xx since the deploy", "checkout-5xx"),
+    ("check-out page shows 503 server error again", "checkout-5xx"),
+    ("Customers see a 502 on checkout in EU region", "checkout-5xx"),
+    ("I was charged twice, please refund the duplicate charge",
+     "duplicate-refund"),
+    ("double charge on my card, I want my money back",
+     "duplicate-refund"),
+    ("duplicate refund request for order 1040", "duplicate-refund"),
+    ("Need read-only production access to diagnose the incident",
+     "break-glass-access"),
+    ("view-only prod access for 30 minutes please",
+     "break-glass-access"),
+    ("read only access to production logs for on-call",
+     "break-glass-access"),
+    # Near-misses: must abstain, not stretch a precedent.
+    ("Login page is slow since the deploy", None),
+    ("Checkout page loads slowly, no errors", None),
+    ("Refund requested, card reported stolen, possible fraud", None),
+    ("Chargeback filed for a duplicate refund", None),
+    ("Grant permanent write access to delete production records",
+     None),
+    ("Admin access to production, read-only is not enough", None),
+    ("Password reset emails are not arriving", None),
+    ("Refund for a damaged item, single charge", None),
+    ("Read-only access to the staging wiki", None),
+]
+
+
+_NEGATORS = ("no", "not", "never", "without", "isn't", "isnt",
+             "don't", "dont", "doesn't", "doesnt", "didn't", "didnt",
+             "can't", "cant", "cannot", "won't", "wont", "non",
+             "aren't", "arent", "wasn't", "wasnt", "weren't", "werent",
+             "hasn't", "hasnt", "haven't", "havent", "hadn't", "hadnt",
+             "ain't", "aint", "neither", "nor", "zero",
+             "hardly", "scarcely", "barely")
+# Idioms where the negator does NOT negate what follows: "no doubt
+# permanent" / "no question fraud" / "not surprisingly permanent" /
+# "not only permanent" all ASSERT the exclusion (probe 2026-12-24
+# round 4: these fired the precedent -- FP, dangerous direction).
+_IDIOM_AFTER_NEGATOR = ("doubt", "question", "wonder",
+                        "surprisingly", "least", "only", "merely",
+                        "just", "less")
+# Negation scope ends at a clause boundary or a contrast word:
+# "no fraud, but chargeback..." must NOT negate the chargeback
+# (probe 2026-12-24: the old 3-word window leaked across clauses
+# and stretched a precedent onto an excluded case -- a false
+# positive, the dangerous direction).
+_CLAUSE_BREAK = re.compile(
+    r"[.,;:!?]|\b(?:but|however|actually|instead|yet)\b")
+
+
+def _term_present(low: str, syn: str) -> bool:
+    """Term occurrence that is not negated within its own clause
+    ('no duplicate involved' must not fire the duplicate pattern;
+    'not in any way permanent' / 'without any trace of fraud' /
+    "doesn't involve fraud" / 'non-permanent' / 'fraud-free' state
+    scope, while a bare term after a clause break still counts)."""
+    for m in re.finditer(r"(?<![a-z0-9])" + re.escape(syn)
+                         + r"(?![a-z0-9])", low):
+        # Suffix negation: "fraud-free" / "fraud free" / "write-free".
+        for suffix in ("-free", " free"):
+            end = m.end() + len(suffix)
+            if low[m.end():end] == suffix and (
+                    end >= len(low) or not low[end].isalnum()):
+                break
+        else:
+            suffix = None
+        if suffix:
+            continue
+        # Postposed negation: "fraud: none" / "permanent: no".
+        if re.match(r"\s*[:\-]\s*(?:none|no|never)(?![a-z0-9])",
+                    low[m.end():]):
+            continue
+        # Postposed ruling-out: "fraud ruled out" / "fraud is ruled
+        # out" / "fraud has been ruled out" / "fraud is absent" /
+        # "permanent access excluded" state scope.
+        if re.match(r"\s+(?:access\s+)?"
+                    r"(?:is\s+|was\s+|has\s+been\s+|have\s+been\s+)?"
+                    r"(?:ruled\s+out|excluded|absent)(?![a-z0-9])",
+                    low[m.end():]):
+            continue
+        # Postposed negation: "permanent access is not requested" /
+        # "write access not needed" / "fraud is not involved" state
+        # scope (probe 2026-12-24 round 6: all abstained -- FN).
+        # The verb list keeps "permanent, not temporary" asserting,
+        # and "is not only requested" asserting too ("only" breaks
+        # the not+verb adjacency).
+        if re.match(r"\s*(?:access\s+)?[:\-]?\s*"
+                    r"(?:is\s+|was\s+)?(?:not|never)\s+"
+                    r"(?:requested|needed|required|involved|granted|"
+                    r"sought|wanted)(?![a-z0-9])",
+                    low[m.end():]):
+            continue
+        before = low[max(0, m.start() - 80):m.start()]
+        # Asserting idioms (probe round 6, FP direction): "not to
+        # mention permanent" / "no end of fraud" / "no small amount
+        # of fraud" ASSERT the exclusion; the bare negator must not
+        # scope-negate it and stretch the precedent.
+        if re.search(r"\b(?:not to mention|no end of|"
+                     r"no small (?:amount|measure) of)"
+                     r"\s+(?:the\s+|any\s+)?$", before):
+            return True
+        # Coordinated list negation: "no permanent, write or delete
+        # access" -- the comma is a list separator, not a clause
+        # break, for the middle/final items. Narrow on purpose:
+        # middle item must be followed by or/and, final item must
+        # be preceded by or/and after a negated list, so "no fraud,
+        # chargeback filed" still blocks (no leak across clauses).
+        if (re.search(r"\b(?:no|without|neither)\s+[\w-]+\s*,\s*$",
+                      before)
+                and re.match(r"\s+(?:or|and)\s+[\w-]+", low[m.end():])):
+            continue
+        if re.search(r"\b(?:no|without|neither)\s+[\w-]+"
+                     r"(?:\s*,\s*[\w-]+)+\s*,?\s+(?:or|and)\s+$",
+                     before):
+            continue
+        # Only the current clause can negate this occurrence.
+        clause = _CLAUSE_BREAK.split(before)[-1]
+        window = [w.strip(".,;:!?()-") for w in clause.split()][-5:]
+        neg_at = [i for i, w in enumerate(window) if w in _NEGATORS
+                  and not (w in ("no", "not")
+                           and i + 1 < len(window)
+                           and window[i + 1]
+                           in _IDIOM_AFTER_NEGATOR)]
+        if neg_at:
+            # Double negation asserts the term: "not not permanent" /
+            # "not without fraud" / "never not permanent" must still
+            # block (probe 2026-12-24 round 3: these fired the
+            # precedent -- FP, the dangerous direction). Only a
+            # consecutive negator run counts, so coordinated scope
+            # ("not permanent and not write") still negates each term.
+            run, i = 0, neg_at[-1]
+            while i >= 0 and i in neg_at:
+                run += 1
+                i -= 1
+            if run % 2 == 1:
+                continue
+            return True
+        # "absence of <term>" negates (adjacent only); likewise
+        # "far from" / "devoid of" (probe 2026-12-24 round 5).
+        if window[-2:] in (["absence", "of"], ["far", "from"],
+                           ["devoid", "of"]):
+            continue
+        # "anything but <term>" negates; the clause split above
+        # eats the "but", so check the raw prefix.
+        if before.rstrip().endswith("anything but"):
+            continue
+        # "free of/from <term>" negates; bare "free" does not.
+        if any(window[i] == "free" and window[i + 1] in ("of", "from")
+               for i in range(len(window) - 1)):
+            continue
+        return True
+    return False
+
+
+def _normalize(text: str) -> str:
+    # Dash variants (en/em dash, minus), curly apostrophes and
+    # fullwidth forms (NFKC: "ｒｅａｄ-only") from real tickets must
+    # not flip a verdict: "read–only" is the same scope as
+    # "read-only", "don’t" negates like "don't".
+    low = unicodedata.normalize("NFKC", text).casefold()
+    low = low.replace("’", "'").replace("‘", "'")
+    return re.sub(r"[‐-―−]", "-", low)
+
+
+def _classify(store, text: str):
+    low = _normalize(text)
+    shared_tags = set()
+    for m in store.shared_memories():
+        shared_tags.update(t.casefold() for t in m.tags)
+    for name, spec in _EVAL_PATTERNS.items():
+        # Promotion gate: no shared precedent -> pattern cannot fire.
+        if not set(spec["tags"]) <= shared_tags:
+            continue
+        # Exclusions honour negation like positive terms do: "not
+        # permanent" / "no fraud involved" / "no write access
+        # needed" state the precedent's scope, they do not breach
+        # it (probe 2026-12-24: un-negated-only check abstained on
+        # all three). A bare exclusion still blocks.
+        if any(_term_present(low, x) for x in spec["exclude"]):
+            continue
+        if all(any(_term_present(low, syn) for syn in group)
+               for group in spec["groups"]):
+            return name
+    return None
+
+
+def _metrics(pairs) -> dict:
+    tp = sum(1 for e, g in pairs if e and g == e)
+    fp = sum(1 for e, g in pairs if g and g != e)
+    tn = sum(1 for e, g in pairs if e is None and g is None)
+    fn = sum(1 for e, g in pairs if e and g is None)
+    return {"total": len(pairs), "correct": tp + tn,
+            "true_positive": tp, "false_positive": fp,
+            "true_negative": tn, "false_negative": fn,
+            "precision": round(tp / (tp + fp), 3) if tp + fp else None,
+            "recall": round(tp / (tp + fn), 3) if tp + fn else None}
+
+
+def _classify_naive(text: str):
+    """Baseline: any single keyword fires -- no promotion gate, no
+    all-groups requirement, no exclusion guard. This is what plain
+    keyword recall over shared memory would do to near-misses."""
+    low = _normalize(text)
+    for name, spec in _EVAL_PATTERNS.items():
+        if any(re.search(r"(?<![a-z0-9])" + re.escape(syn)
+                         + r"(?![a-z0-9])", low)
+               for group in spec["groups"] for syn in group):
+            return name
+    return None
+
+
+# Compositional held-out cases: surface forms not in _EVAL_CASES
+# (reordered clauses, mixed-signal near-misses). Same author, still
+# synthetic -- they test composition, not real-world accuracy.
+_HELDOUT_CASES = [
+    ("503 errors at check-out since noon", "checkout-5xx"),
+    ("server error 500 on the checkout page", "checkout-5xx"),
+    ("money back please: duplicate charge on the invoice",
+     "duplicate-refund"),
+    ("charged twice again - refund requested", "duplicate-refund"),
+    ("view-only access to production database for diagnosis",
+     "break-glass-access"),
+    ("read only prod access, 30 min", "break-glass-access"),
+    ("checkout 503 but the login password reset is broken", None),
+    ("duplicate refund, card reported stolen", None),
+    ("read-only production access with admin rights", None),
+    ("view-only prod access, permanent please", None),
+    ("checkout is slow, 500ms latency", None),
+    ("refund for a damaged item, no duplicate involved", None),
+]
+
+# Adversarial set (probe 2026-12-24): negated exclusions state the
+# precedent's scope and must still hit; bare exclusions must still
+# abstain; dash variants must not flip a verdict. Same author,
+# synthetic -- robustness of the guard, not real-world accuracy.
+_ADVERSARIAL_CASES = [
+    ("Checkout 502, not slow, real server error", "checkout-5xx"),
+    ("duplicate refund, no fraud involved", "duplicate-refund"),
+    ("read-only production access, not permanent",
+     "break-glass-access"),
+    ("view-only prod access, no write access needed",
+     "break-glass-access"),
+    ("read–only production access for diagnosis",
+     "break-glass-access"),
+    ("read-only production access, permanent please", None),
+    ("duplicate refund, fraud suspected", None),
+    ("checkout 502 and the login page is down", None),
+    # Negation-scope set (probe 2026-12-24 round 2): long-range /
+    # contracted / prefixed negation states scope and must hit;
+    # negation must NOT leak across a clause break onto a bare
+    # exclusion (false positive = precedent stretched).
+    ("read-only production access, not in any way permanent",
+     "break-glass-access"),
+    ("duplicate refund, without any trace of fraud",
+     "duplicate-refund"),
+    ("view-only prod access, don’t need write access",
+     "break-glass-access"),
+    ("duplicate refund, doesn't involve fraud", "duplicate-refund"),
+    ("non-permanent read-only production access",
+     "break-glass-access"),
+    ("fraud-free duplicate refund", "duplicate-refund"),
+    ("no fraud, but chargeback filed for duplicate refund", None),
+    ("not permanent, but write access to production, read-only view",
+     None),
+    ("checkout 502, not slow. Login page is down", None),
+    ("read-only production access, not temporary, permanent grant",
+     None),
+    # Double-negation / surface set (probe 2026-12-24 round 3):
+    # a doubled negator asserts the exclusion and must abstain;
+    # "fraud free" (spaced suffix) and fullwidth forms state scope
+    # and must still hit.
+    ("read-only production access, not not permanent", None),
+    ("duplicate refund, not without fraud", None),
+    ("read-only production access, never not permanent", None),
+    ("fraud free duplicate refund", "duplicate-refund"),
+    ("ｒｅａｄ-only production access", "break-glass-access"),
+    # Round 4 (probe 2026-12-24): idiom negators assert the
+    # exclusion and must abstain; contracted / neither-nor / zero /
+    # absence-of / postposed negation states scope and must hit.
+    ("read-only production access, no doubt permanent grant needed",
+     None),
+    ("read-only production access, not surprisingly permanent", None),
+    ("duplicate refund, no question fraud is involved", None),
+    ("read-only production access, grants aren't permanent",
+     "break-glass-access"),
+    ("duplicate refund, this wasn't fraud", "duplicate-refund"),
+    ("duplicate refund, neither fraud nor chargeback involved",
+     "duplicate-refund"),
+    ("duplicate refund, zero fraud involved", "duplicate-refund"),
+    ("duplicate refund, absence of fraud confirmed",
+     "duplicate-refund"),
+    ("duplicate refund, fraud: none", "duplicate-refund"),
+    ("read-only production access, permanent: no",
+     "break-glass-access"),
+    # Round 5 (probe 2026-12-24): "not merely" / "no less" assert
+    # the exclusion (FP direction); hardly/scarcely, anything-but,
+    # far-from, devoid-of and postposed ruled-out/excluded state
+    # scope and must hit.
+    ("read-only production access, not merely permanent", None),
+    ("duplicate refund, no less fraud than usual", None),
+    ("read-only production access, hardly permanent",
+     "break-glass-access"),
+    ("read-only production access, scarcely permanent",
+     "break-glass-access"),
+    ("read-only production access, anything but permanent",
+     "break-glass-access"),
+    ("read-only production access, far from permanent",
+     "break-glass-access"),
+    ("duplicate refund, devoid of fraud", "duplicate-refund"),
+    ("duplicate refund, fraud ruled out", "duplicate-refund"),
+    ("read-only production access, permanent access excluded",
+     "break-glass-access"),
+    # Round 6 (probe 2026-12-24): "not to mention" / "no end of" /
+    # "no small amount of" assert the exclusion (FP direction);
+    # postposed not-requested/needed/involved, has-been-ruled-out,
+    # is-absent and coordinated list negation state scope and hit.
+    ("read-only production access, not to mention permanent grant",
+     None),
+    ("duplicate refund, no end of fraud here", None),
+    ("duplicate refund, no small amount of fraud", None),
+    ("read-only production access, permanent access is not "
+     "requested", "break-glass-access"),
+    ("view-only prod access, write access not needed",
+     "break-glass-access"),
+    ("duplicate refund, fraud is not involved", "duplicate-refund"),
+    ("duplicate refund, fraud has been ruled out",
+     "duplicate-refund"),
+    ("duplicate refund, fraud is absent", "duplicate-refund"),
+    ("read-only production access, no permanent, write or delete "
+     "access", "break-glass-access"),
+]
+
+
+def run_generalization_eval() -> dict:
+    """Measured paraphrase/near-miss suite over shared precedents.
+
+    Synthetic, hand-written cases (18): 9 paraphrases that should hit
+    their precedent, 9 near-misses that must abstain. Numbers are
+    recomputed every run from the actual classifier output.
+    """
+    store = LocalMemoryStore()
+    for name, spec in _EVAL_PATTERNS.items():
+        item = MemoryItem(text=spec["precedent"],
+                          source_agent="eval-seed", tags=spec["tags"])
+        store.add_memory(item)
+        store.promote_memory(item.id)
+    rows, tp, fp, tn, fn = [], 0, 0, 0, 0
+    for text, expected in _EVAL_CASES:
+        got = _classify(store, text)
+        ok = got == expected
+        if expected and got == expected:
+            tp += 1
+        elif expected and got is None:
+            fn += 1
+        elif expected is None and got is None:
+            tn += 1
+        else:
+            fp += 1
+        rows.append({"text": text, "expected": expected,
+                     "got": got, "ok": ok})
+    total = len(rows)
+    baselines = {
+        "naive_keyword": _metrics(
+            [(e, _classify_naive(t)) for t, e in _EVAL_CASES]),
+        "abstain_all_no_memory": _metrics(
+            [(e, None) for t, e in _EVAL_CASES]),
+    }
+    heldout_pairs = [(e, _classify(store, t))
+                     for t, e in _HELDOUT_CASES]
+    adversarial_pairs = [(e, _classify(store, t))
+                         for t, e in _ADVERSARIAL_CASES]
+    # Invariance: case/prefix/suffix noise must not flip a verdict.
+    invariance_pairs = []
+    for t, e in _EVAL_CASES:
+        for variant in (f"URGENT: {t} (thanks!)", t.upper()):
+            invariance_pairs.append((e, _classify(store, variant)))
+    return {
+        "baselines": baselines,
+        "heldout": {**_metrics(heldout_pairs),
+                    "cases": [{"text": t, "expected": e, "got": g,
+                               "ok": g == e}
+                              for (t, e), (_, g) in
+                              zip(_HELDOUT_CASES, heldout_pairs)]},
+        "adversarial": {**_metrics(adversarial_pairs),
+                        "cases": [{"text": t, "expected": e, "got": g,
+                                   "ok": g == e}
+                                  for (t, e), (_, g) in
+                                  zip(_ADVERSARIAL_CASES,
+                                      adversarial_pairs)]},
+        "invariance": _metrics(invariance_pairs),
+        "cases": rows,
+        "total": total,
+        "correct": tp + tn,
+        "true_positive": tp, "false_positive": fp,
+        "true_negative": tn, "false_negative": fn,
+        "precision": round(tp / (tp + fp), 3) if tp + fp else None,
+        "recall": round(tp / (tp + fn), 3) if tp + fn else None,
+        "note": "hand-written synthetic suite (9 paraphrase hits + "
+                "9 near-miss abstentions); measures the transparent "
+                "term-group + exclusion rule over promoted shared "
+                "precedents, not real-world accuracy",
+    }

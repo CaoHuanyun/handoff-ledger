@@ -23,13 +23,42 @@ from handoff_ledger.agents import (RUNBOOK, ApproverAgent, IntakeAgent,
                                    InvestigatorAgent, SecondShiftAgent)
 from handoff_ledger.meko_adapter import MekoAdapterStore, QuotaBudget
 from handoff_ledger.meko_live import (MCP_URL, REST_BASE,
-                                       LiveMekoTransport, MekoLiveClient)
+                                       LiveMekoTransport, MekoLiveClient,
+                                       endpoint_scope,
+                                       redacted_endpoint_url)
 from handoff_ledger.models import KnowledgeDoc
 
 
-def main():
-    local = "127.0.0.1" in REST_BASE or "localhost" in REST_BASE
-    print(f"endpoint: {REST_BASE} ({'LOCAL self-hosted' if local else 'CLOUD'})")
+USAGE = """usage: python3 run_meko_story.py [--help]
+
+End-to-end story on a REAL Meko datapack (local self-hosted or cloud,
+per MEKO_REST_BASE/MEKO_MCP_URL): creates a FRESH datapack and spends
+free-tier calls. No arguments runs it; --help/-h prints this text and
+touches nothing.
+"""
+
+
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
+    # --help must not create a datapack or spend quota; a typo must
+    # fail loudly instead of starting a live run.
+    if args in (["--help"], ["-h"]):
+        print(USAGE, end="")
+        return 0
+    if args:
+        print("usage: python3 run_meko_story.py [--help]", file=sys.stderr)
+        return 2
+    scope = endpoint_scope(REST_BASE, MCP_URL)
+    print(f"endpoint: REST {redacted_endpoint_url(REST_BASE)} "
+          f"| MCP {redacted_endpoint_url(MCP_URL)} "
+          f"({'LOCAL self-hosted' if scope == 'local' else scope.upper()})")
+    if scope == "mixed":
+        # Datapack creation (REST) and memory ops (MCP) would hit
+        # different backends; refuse before creating anything.
+        print("error: MEKO_REST_BASE and MEKO_MCP_URL disagree on "
+              "local vs cloud; set both to the same backend "
+              "(nothing was created)", file=sys.stderr)
+        return 2
     client = MekoLiveClient()
     name = f"handoff-ledger-e2e-{int(time.time())}"
     created = client.create_datapack(

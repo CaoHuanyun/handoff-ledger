@@ -1,4 +1,4 @@
-"""Demo entry point: python3 -m handoff_ledger.cli [--json|--html|--refund]
+"""Demo entry point: python3 -m handoff_ledger.cli [--json|--html|--refund|--access|--eval]
 
 Runs the full story offline: seed knowledge -> intake -> investigator
 -> approver -> a second ticket that hits shared memory -> cold-start
@@ -69,7 +69,7 @@ def run_demo() -> dict:
     }
 
 
-USAGE = """usage: python3 -m handoff_ledger.cli [--json|--html|--refund]
+USAGE = """usage: python3 -m handoff_ledger.cli [--json|--html|--refund|--access|--eval]
 
 Offline demo (no dependencies, $0): three agents share one context
 store, a second ticket is classified from shared memory, and a
@@ -81,6 +81,11 @@ cold-start second-shift agent prints the handoff brief.
   --html     static audit page (escaped, no JS)
   --refund   second scenario (refund precedent, different domain);
              expect "Decisions recorded: 2" and "shared precedent"
+  --access   third scenario (break-glass access governance);
+             expect precedent approval for the similar request and
+             escalation (abstention) for write/delete/permanent
+  --eval     generalization suite: 9 paraphrase hits + 9 near-miss
+             abstentions over shared precedents (synthetic, measured)
   --help     this text
 """
 
@@ -94,8 +99,10 @@ def main() -> int:
     # Unknown/conflicting flags silently ran the brief (or html) with
     # exit 0 -- on stage a typo'd flag must fail loudly, not present
     # the wrong artifact as success (probe: --bogus, --json --html).
-    if sys.argv[1:] not in ([], ["--json"], ["--html"], ["--refund"]):
-        print("usage: python3 -m handoff_ledger.cli [--json|--html|--refund]",
+    if sys.argv[1:] not in ([], ["--json"], ["--html"], ["--refund"],
+                           ["--access"], ["--eval"]):
+        print("usage: python3 -m handoff_ledger.cli "
+              "[--json|--html|--refund|--access|--eval]",
               file=sys.stderr)
         return 2
     if sys.argv[1:] == ["--refund"]:
@@ -123,12 +130,64 @@ def main() -> int:
         assert "shared precedent" in r["second_refund_choice"]
         assert len(r["decisions"]) == 2
         return 0
+    if sys.argv[1:] == ["--access"]:
+        from .scenarios import run_access_scenario
+        r = run_access_scenario()
+        print("Access scenario (third domain, same store contract):")
+        print(f"Decisions recorded: {len(r['decisions'])}")
+        for d in r["decisions"]:
+            print(f"- [{d['agent']}] {d['question']} -> {d['choice']}")
+            for e in d["evidence"]:
+                print(f"    evidence: {e}")
+            for rej in d["rejected"]:
+                print(f"    rejected: {rej['option']} -- {rej['reason']}")
+        print(f"Similar request: {r['second_access_choice']}")
+        print(f"Dissimilar request: {r['third_access_choice']}")
+        c = r["context_chars"]
+        print(f"Context to reload: trace {c['decision_trace']} chars vs "
+              f"measured raw replay {c['raw_replay_measured']} chars "
+              f"({c['saved_pct']}% less; synthetic thread, see note)")
+        assert "shared precedent" in r["second_access_choice"]
+        assert r["third_access_choice"].startswith("escalate")
+        assert len(r["decisions"]) == 3
+        return 0
+    if sys.argv[1:] == ["--eval"]:
+        from .scenarios import run_generalization_eval
+        e = run_generalization_eval()
+        print("Generalization eval (synthetic suite, measured per run):")
+        for row in e["cases"]:
+            mark = "ok " if row["ok"] else "MISS"
+            print(f"[{mark}] expected={row['expected']} "
+                  f"got={row['got']} :: {row['text']}")
+        print(f"correct {e['correct']}/{e['total']} "
+              f"TP={e['true_positive']} FP={e['false_positive']} "
+              f"TN={e['true_negative']} FN={e['false_negative']} "
+              f"precision={e['precision']} recall={e['recall']}")
+        for name, b in e["baselines"].items():
+            print(f"baseline {name}: correct {b['correct']}/"
+                  f"{b['total']} FP={b['false_positive']} "
+                  f"FN={b['false_negative']} "
+                  f"precision={b['precision']} recall={b['recall']}")
+        h, inv, adv = e["heldout"], e["invariance"], e["adversarial"]
+        print(f"heldout compositional: correct {h['correct']}/"
+              f"{h['total']} FP={h['false_positive']} "
+              f"FN={h['false_negative']}")
+        print(f"adversarial (negated exclusions/dash variants): "
+              f"correct {adv['correct']}/{adv['total']} "
+              f"FP={adv['false_positive']} "
+              f"FN={adv['false_negative']}")
+        print(f"invariance (case/noise): correct {inv['correct']}/"
+              f"{inv['total']} FP={inv['false_positive']}")
+        print(f"note: {e['note']}")
+        assert e["false_positive"] == 0, e
+        return 0
     result = run_demo()
     if "--html" in sys.argv:
         from .audit import render_audit_html
         print(render_audit_html(result), end="")
     elif "--json" in sys.argv:
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        print(json.dumps(result, ensure_ascii=False, indent=2,
+                         allow_nan=False))
     else:
         print(result["brief"])
         print(f"\nSecond ticket classified as: {result['second_ticket_choice']}")

@@ -66,4 +66,11 @@ class Decision:
     created_at: float = field(default_factory=time.time)
 
     def to_json(self) -> str:
-        return json.dumps(asdict(self), ensure_ascii=False, sort_keys=True)
+        # Strict JSON only: the default encoder emits bare NaN/Infinity
+        # for non-finite confidence/created_at, which Python's parser
+        # tolerates but strict parsers (JS JSON.parse, other languages)
+        # reject -- the audit export would be unreadable exactly where
+        # it is meant to be replayed. Fail loudly instead (same class
+        # as the Meko codec's allow_nan=False).
+        return json.dumps(asdict(self), ensure_ascii=False,
+                          sort_keys=True, allow_nan=False)

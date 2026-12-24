@@ -1,21 +1,26 @@
 # Handoff Ledger — Presentation outline (ContextCon submission upload)
 
-> Status: rendered as docs/presentation.html (10 slides, print-ready); upload pending submission. Repo public: https://github.com/CaoHuanyun/handoff-ledger ; demo video 72s recorded, upload URL pending. HackerEarth submission guide
-> requires: demo video (<5 min) + **presentation upload** + demo link +
-> public repo URL (documentation optional). This outline is the
+> Status: rendered as docs/presentation.html (12 slides, print-ready); upload pending submission. Repo public: https://github.com/CaoHuanyun/handoff-ledger ; demo video 72s published: https://youtu.be/ZAXPusjomIE . Public page
+> lists demo video (<5 min) + public repo URL + optional documentation;
+> whether presentation upload / demo link are also required fields is
+> pending the logged-in form readback — both are prepared regardless.
+> This outline is the
 > presentation; every number below matches the verified local run
-> (2026-12-23) and the 74/100 blind-review facts. No cloud claim:
+> (2026-12-23) and the blind-review facts. No cloud claim:
 > Meko Cloud datapack creation is down upstream (#589); verified on the
 > official self-hosted Meko binary 1.20261215.0, local. 中文对照见每页末行。
 
 1. **Title** — Handoff Ledger: every agent decision shows its work.
    ContextCon theme 07 (Show Your Work). One line: decisions, evidence
-   and rejected options live in one shared Meko datapack.
+   and rejected options live in one shared Meko datapack. Scoring map:
+   Meko usage 30% (slide 4) / Impact 25% (slides 6-7) / Technical 20%
+   (slide 10) / Innovation 15% (slide 3) / Presentation 10% (deck +
+   72s video + 3-minute quickstart).
    中文：标题页——每个 agent 决策都亮出依据，主题 07。
 2. **Problem** — Three agents solved the outage; ask the fourth why and
    it has no idea. Handoffs lose the *why*: rejected options and their
    reasons vanish between sessions. 中文：交接丢「为什么」，被否方案不可见。
-3. **Mechanism** — Private memory is owner-scoped; promotion is the only
+3. **Mechanism — Innovation (15%)** — Private memory is owner-scoped; promotion is the only
    gate into shared context. Approver reads the decision trace, not the
    chat. Rejected options are first-class shared context.
    中文：私有记忆按属主隔离，晋升是进共享上下文的唯一闸门。
@@ -34,24 +39,40 @@
    teaches, second decided `approved in full (shared precedent)` by a
    different agent, rejected option visible. Not a single-scene toy.
    中文：退款先例证明非单场景玩具。
-7. **Numbers, honestly labelled** — Trace ~1.8k vs raw replay 10,360
+7. **Third domain + abstention (Impact 25%)** — Break-glass access:
+   read-only precedent approves the similar request with its
+   constraints (30 minutes, audit-logged); permanent write/delete
+   escalates. Negative transfer guarded (`--access`).
+   中文：第三域访问治理，相似批准带约束、不相似弃权升级。
+8. **Generalization, measured** — `--eval`: 18-case synthetic suite
+   18/18 FP=0, vs naive-keyword baseline 11/18 FP=7 and
+   abstain-all 9/18 recall=0; 12-case compositional held-out 12/12;
+   36/36 case/noise invariance; 51-case adversarial negation-scope
+   set 51/51 (negated exclusions hit, bare exclusions abstain,
+   negation never leaks across a clause break). Transparent rule,
+   labelled synthetic.
+   中文：18例全对零误报，naive基线11/18误报7，held-out 12/12，
+   对抗集51/51（否定辖域不跨从句泄漏）。
+9. **Numbers, honestly labelled** — Trace ~1.8k vs raw replay 10,360
    chars (~82% less); refund ~0.9k vs 10,800 (~91.6% less). Synthetic
    thread, re-measured every run, exact chars vary with timestamps —
    demo magnitude, not a real-world saving claim.
    中文：数字为合成口径、每跑重测，不冒充真实节省。
-8. **Technical (20%)** — 203 offline tests pass, stdlib only, $0 to
+10. **Technical (20%)** — 232 offline tests pass, stdlib only, $0 to
    reproduce; CLI asserts the known-pattern invariant and exits
    non-zero rather than faking success; durable store with atomic
    snapshots, tampered snapshot rejected; audit export escaped, no JS.
-   中文：203 测、零依赖、失败响亮退出。
-9. **Honest boundary** — Self-hosted local Meko verified; cloud
+   中文：232 测、零依赖、失败响亮退出。
+11. **Honest boundary** — Self-hosted local Meko verified; cloud
    datapack creation down upstream (#589), retried daily, same code
    path env-switchable. Agents are deterministic scripts (model-body
-   seam proven, LLM not integrated). Two upstream gaps disclosed:
-   semantic search miss worked around via readback merge; no
-   cross-session artifact list in MCP.
-   中文：本地版实证、云端故障如实、LLM 未集成、两个上游缺口披露。
-10. **Close** — Every agent remembers. Every decision shows its work.
+   OpenAI-compatible LLM adapter implemented + fake-transport
+   tested, live run pending API key). Two upstream gaps disclosed:
+   semantic search miss worked around via readback merge; no artifact
+   list tool in MCP — datapack-side artifact index implemented and
+   unit-tested cross-session, live re-verification pending.
+   中文：本地版实证、云端故障如实、LLM适配器已实现待key真跑、两个上游缺口披露。
+12. **Close — Presentation (10%)** — Every agent remembers. Every decision shows its work.
     Repo URL + `python3 -m handoff_ledger.cli --help` (3-minute judge
     quickstart with expected output in README).
     中文：收尾+仓链接+评委快速上手命令。

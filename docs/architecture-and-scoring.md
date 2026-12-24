@@ -23,10 +23,10 @@ anything learned, promoting to shared only when it generalises.
 | Criterion | Weight | How this design earns it | Remaining gap |
 |---|---|---|---|
 | Meko usage | 30% | All six primitives used in one story; promotion private→shared is a visible beat; decision traces are the product, not a log | Verified end-to-end on self-hosted Meko 1.20261215.0 local 2026-12-23 (run_meko_story.py, counts reconciled); cloud datapack pending upstream #589 |
-| Impact / usefulness | 25% | Incident handoff is a real, costly pain; second-occurrence + cold-start brief are measurable wins | Second scenario built (refund precedent); mainline re-measured on local Meko datapack, numbers still synthetic-labelled |
-| Technical execution | 20% | Stdlib-only, deterministic, tested invariants, audit JSON/HTML, durable thread-safe snapshot store (atomic save, invariant-checked restore), indexed canonical-key checks (5,000-memory synthetic bench: build ~1.8s vs ~43s before indexing) | LLM agents not integrated (swap seam proven by scripted body, see below) |
+| Impact / usefulness | 25% | Incident handoff is a real, costly pain; second-occurrence + cold-start brief are measurable wins; three domains (incident/refund/access) + abstention on dissimilar precedents + measured generalization eval with naive/abstain baselines | No real user/ticket data yet; numbers synthetic-labelled; eval suite hand-written (same author) |
+| Technical execution | 20% | Stdlib-only, deterministic, tested invariants, audit JSON/HTML, durable thread-safe snapshot store (atomic save, invariant-checked restore), indexed canonical-key checks (5,000-memory synthetic bench: build ~1.8s vs ~43s before indexing) | LLM adapter implemented (fake-transport tested), live run pending API key; demo bodies deterministic |
 | Innovation | 15% | Rejected-options-with-reasons as first-class shared context; audit brief generated from traces alone | Must differentiate from generic "shared memory demo" entries |
-| Presentation | 10% | One 4-minute story arc, before/after context-size number | Video script ready with local-Meko beat; recording + public repo pending copy approval |
+| Presentation | 10% | One story arc, before/after context-size number, 12-slide presentation (docs/presentation.html), 3-minute judge quickstart with expected output | 72s demo video published (https://youtu.be/ZAXPusjomIE); public repo live (older 203-test commit), local 232-test version pending push approval + remote readback |
 
 ## Token/context metric (theme 08 flavour, supporting evidence)
 
@@ -34,7 +34,7 @@ Both demos report decision-trace size vs a *measured* raw-replay size:
 the raw side is the character count of a deterministically generated
 synthetic 40-ticket thread, recomputed every run and labelled synthetic
 wherever quoted (main demo ~10,360 vs ~1,82x chars, ~82% less; refund
-scenario 10,800 vs 933, 91.4% less). No placeholder constants remain;
+scenario 10,800 vs ~909, ~91.6% less; access scenario 8,840 vs ~1,752, ~80.2% less). No placeholder constants remain;
 re-measure on real Meko data before quoting as a real-world saving.
 
 ## Why deterministic agents (not an LLM) at this stage
@@ -47,6 +47,9 @@ model luck. The agent contract (read shared first -> act -> record
 Decision with evidence/rejected -> write back) is the seam where an LLM
 body can be swapped in later without changing the trace format.
 `model_body.py` proves the seam today: a deterministic scripted body
-(labelled not-an-LLM) proposes through the same contract, its trace
-has identical keys to a rule agent's, and a body that proposes no
+(labelled not-an-LLM) proposes through the same contract, and
+`OpenAICompatibleBody` implements the real adapter (env-configured,
+strict-JSON reply, malformed replies refused with nothing recorded),
+exercised offline via fake transport; a live model run needs an API
+key and is not claimed until it happens. A body that proposes no
 rejected options is refused by the store -- whoever the body is.
