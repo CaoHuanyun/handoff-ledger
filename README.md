@@ -10,15 +10,16 @@
   instantly from promoted shared memory (`known-pattern: checkout 5xx`);
   a cold-start second-shift brief is built from shared context alone.
   Verified end-to-end on self-hosted Meko 1.20261215.0 (**local,
-  labelled**; cloud datapack created 2026-12-25, per-method cloud
-  verification pending).
+  labelled**) and per-method on Meko Cloud (2026-12-27, counts
+  reconciled).
 - **Try it**: watch the 72s walkthrough https://youtu.be/ZAXPusjomIE, then
   `python3 -m handoff_ledger.cli` (no install, no key, $0 USD; expect
   `Decisions recorded: 4` and `known-pattern: checkout 5xx`).
 - **Honest limits**: demo agents are deterministic scripts (not an LLM;
   adapter live run pending an API key), the raw-replay baseline is a
-  labelled synthetic thread, and the cloud datapack exists but its
-  per-method verification is still pending (no cloud run claimed yet).
+  labelled synthetic thread, and the cloud datapack passed per-method verification on
+  2026-12-27 (orchestrated run; verify_live.py itself not yet run
+  directly against the cloud endpoint).
 
 ![Handoff Ledger architecture: intake, investigator and approver share one governed Meko datapack; promotion is the single gate from private to shared memory](docs/architecture.svg)
 
@@ -35,9 +36,8 @@ ticket `known-pattern` from shared memory -> cold-start brief;
 fresh datapack counts memory 0->4, knowledge 0->3, collective 0->1;
 see `run_meko_story.py`). The Meko Cloud datapack `handoff-ledger`
 was created on 2026-12-25 after the upstream creation fault
-(yugabyte/meko#589) cleared; per-method cloud verification is
-pending, so no cloud run is claimed yet — same code, env-switchable
-endpoint.
+(yugabyte/meko#589) cleared; per-method cloud verification passed on 2026-12-27 —
+same code, env-switchable endpoint.
 
 ## The problem
 
@@ -79,7 +79,7 @@ its evidence, and what was rejected and why — from shared context alone.
 | Postgres-in-context | datapack is the single governed store for all of the above |
 
 **Watch first (72s):** https://youtu.be/ZAXPusjomIE — subtitled walkthrough (local Meko run,
-labelled; cloud datapack created 2026-12-25, verification pending).
+labelled; cloud datapack created 2026-12-25, per-method cloud verification passed 2026-12-27).
 Then reproduce it below.
 
 ## Judge quickstart (3 minutes) — this repo is the Demo Link
@@ -140,7 +140,7 @@ not a real-world accuracy claim).
 
 | Criterion (weight) | See it in | 中文对照 |
 |---|---|---|
-| Meko usage (30%) | Primitive table above; promotion beat in the brief; `run_meko_story.py` end-to-end on self-hosted Meko 1.20261215.0 (local, labelled; cloud datapack created 2026-12-25, verification pending) | 上表原语映射；brief 中的 private→shared 晋升；本地版端到端真跑（标注 local）；云端包已建成、逐方法云验证待跑 |
+| Meko usage (30%) | Primitive table above; promotion beat in the brief; `run_meko_story.py` end-to-end on self-hosted Meko 1.20261215.0 (local, labelled; cloud datapack created 2026-12-25, per-method cloud verification passed 2026-12-27) | 上表原语映射；brief 中的 private→shared 晋升；本地版端到端真跑（标注 local）；云端包已建成、逐方法云验证2026-12-27已通过 |
 | Impact / usefulness (25%) | Second ticket `known-pattern` + `--refund` shared-precedent + `--access` abstention on dissimilar request + `--eval` 18-case generalization suite with naive/abstain baselines + 12 held-out + measured trace-vs-raw numbers | 第二票命中共享记忆 + 退款先例 + 访问场景不相似弃权 + 18例泛化套件+基线对比+12例held-out + 实测轨迹/原始回放对比 |
 | Technical execution (20%) | `python3 -m unittest discover -s tests` (stdlib only, offline); `--json`/`--html` audit exports; durable thread-safe snapshot store + synthetic scale bench (`python3 bench.py`) | 离线零依赖测试全套；JSON/HTML 审计导出；持久化并发快照存储+合成规模 bench |
 | Innovation (15%) | Rejected options with reasons are first-class shared context in every brief line | 被否方案及理由是一等共享上下文，每行 brief 可见 |
@@ -152,7 +152,7 @@ not a real-world accuracy claim).
 |---|---|
 | Agents, promotion gate, decision traces, audit JSON/HTML | Real, running locally, covered by the test suite |
 | Raw-replay baseline (10,360 chars) | Synthetic 40-ticket thread, generated and measured every run, labelled synthetic wherever quoted |
-| Meko datapack (production store) | **Verified end-to-end on self-hosted Meko 1.20261215.0 (local, 2026-12-23)**: per-method verification + mainline story in a fresh datapack (second ticket `known-pattern` from promoted shared memory, 4 decisions read back, counts memory 0->4 / knowledge 0->3 / collective 0->1, 23 budgeted calls). Two upstream gaps found and handled honestly: semantic `memory_search` alone missed the promoted pattern (records ride as JSON), so recall merges search hits with `memory_get_all` readback and applies visibility/term rules client-side; MCP has no artifact list tool, so `add_artifact` also writes an artifact-index record into the datapack and `artifacts()` lists by reading that index back — cross-session server state, unit-tested with a fake MCP client (`tests/test_artifact_index.py`); live re-verification pending the cloud verification run / local restart, and the index adds +1 memory record per artifact to datapack counts. **Cloud datapack created 2026-12-25** (upstream #589 cleared); per-method cloud verification pending — cloud run is not claimed until verify_live passes on the cloud endpoint |
+| Meko datapack (production store) | **Verified end-to-end on self-hosted Meko 1.20261215.0 (local, 2026-12-23)**: per-method verification + mainline story in a fresh datapack (second ticket `known-pattern` from promoted shared memory, 4 decisions read back, counts memory 0->4 / knowledge 0->3 / collective 0->1, 23 budgeted calls). Two upstream gaps found and handled honestly: semantic `memory_search` alone missed the promoted pattern (records ride as JSON), so recall merges search hits with `memory_get_all` readback and applies visibility/term rules client-side; MCP has no artifact list tool, so `add_artifact` also writes an artifact-index record into the datapack and `artifacts()` lists by reading that index back — cross-session server state, unit-tested with a fake MCP client (`tests/test_artifact_index.py`); live re-verification pending the cloud verification run / local restart, and the index adds +1 memory record per artifact to datapack counts. **Cloud datapack created 2026-12-25** (upstream #589 cleared); per-method cloud verification passed 2026-12-27 via orchestrated connector run (counts memory2/knowledge1/learnings2/collective1); verify_live.py direct cloud run still pending and not claimed |
 | LLM agent bodies | Adapter implemented, live run pending an API key: `OpenAICompatibleBody` (stdlib urllib, env `LLM_BASE_URL`/`LLM_MODEL`/`LLM_API_KEY`, strict-JSON reply, malformed replies refused with nothing recorded) exercised offline via fake transport in tests; demo agents remain deterministic scripts (labelled not-an-LLM) so judges reproduce at $0 USD offline |
 | Local durability / concurrency | Real: `DurableMemoryStore` (thread-safe, atomic JSON snapshot, restore replays through live-write invariants; tampered snapshots refused). Synthetic bench: 5,000 shared memories, build/recall/snapshot timings printed per run and vary by machine load (`python3 bench.py --help` for usage, `python3 bench.py` to run; labelled synthetic, not a production claim) |
 
@@ -179,7 +179,7 @@ python3 run_meko_story.py   # fresh datapack, asserts known-pattern
 python3 verify_live.py      # per-method check + counts reconciliation
 ```
 
-232 tests pass offline (`python3 -m unittest discover -s tests`).
+233 tests pass offline (`python3 -m unittest discover -s tests`).
 
 ## Layout
 
