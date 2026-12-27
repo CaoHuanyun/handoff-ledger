@@ -14,11 +14,11 @@ a{color:#7fd4ff}
 </style></head><body>
 <section class="slide"><h1>Handoff Ledger</h1><p class="big">Every agent decision shows its work.</p>
 <p>ContextCon theme 07 (Show Your Work). Decisions, evidence and rejected options live in one shared Meko datapack.</p>
-<p>Scoring map: Meko usage 30% (slide 4) &middot; Impact 25% (slides 6-7) &middot; Technical 20% (slide 10) &middot; Innovation 15% (slide 3) &middot; Presentation 10% (this deck + 72s video + 3-minute quickstart).</p>
+<p>Scoring map: Meko usage 25% (slide 4) &middot; Impact 15% (slides 6-7) &middot; Technical 25% (slide 10) &middot; Innovation 25% (slide 3) &middot; Presentation 10% (this deck + 72s video + 3-minute quickstart).</p>
 <p class="zh">中文：每个 agent 决策都亮出依据，主题 07。</p></section>
 <section class="slide"><h2>Problem</h2><p>Three agents solved the outage; ask the fourth why and it has no idea. Handoffs lose the <em>why</em>: rejected options and their reasons vanish between sessions.</p>
 <p class="zh">中文：交接丢「为什么」，被否方案不可见。</p></section>
-<section class="slide"><h2>Mechanism — Innovation (15%)</h2><ul><li>Private memory is owner-scoped; promotion is the only gate into shared context.</li>
+<section class="slide"><h2>Mechanism — Innovation (25%)</h2><ul><li>Private memory is owner-scoped; promotion is the only gate into shared context.</li>
 <li>Approver reads the decision trace, not the chat.</li><li>Rejected options are first-class shared context.</li></ul>
 <p class="zh">中文：私有记忆按属主隔离，晋升是进共享上下文的唯一闸门。</p></section>
 <section class="slide"><h2>Meko at the core (30%)</h2><p>Six primitives in one story: conversations, memory, shared (collective) memory, knowledge, artifacts, decision traces.</p>
@@ -27,9 +27,9 @@ a{color:#7fd4ff}
 <section class="slide"><h2>The beat</h2><p>Ticket 2, new region, same incident: <code>known-pattern: checkout 5xx</code> from promoted shared memory. &ldquo;Never solve it twice.&rdquo;</p>
 <p>Cold-start second-shift brief from shared context alone, zero conversation history.</p>
 <p class="zh">中文：第二票命中共享记忆；冷启动班次只靠共享上下文出 brief。</p></section>
-<section class="slide"><h2>Second domain (Impact 25%)</h2><p>Refund precedent: first refund teaches, second decided <code>approved in full (shared precedent)</code> by a different agent, rejected option visible. Not a single-scene toy.</p>
+<section class="slide"><h2>Second domain (Impact 15%)</h2><p>Refund precedent: first refund teaches, second decided <code>approved in full (shared precedent)</code> by a different agent, rejected option visible. Not a single-scene toy.</p>
 <p class="zh">中文：退款先例证明非单场景玩具。</p></section>
-<section class="slide"><h2>Third domain + abstention (Impact 25%)</h2><p>Break-glass access: read-only precedent approves the similar request <em>with its constraints</em> (30 minutes, audit-logged); permanent write/delete access <code>escalate</code>s — a precedent must not stretch. Negative transfer is guarded, not just positive recall.</p>
+<section class="slide"><h2>Third domain + abstention (Impact 15%)</h2><p>Break-glass access: read-only precedent approves the similar request <em>with its constraints</em> (30 minutes, audit-logged); permanent write/delete access <code>escalate</code>s — a precedent must not stretch. Negative transfer is guarded, not just positive recall.</p>
 <p><code>python3 -m handoff_ledger.cli --access</code></p>
 <p class="zh">中文：第三域访问治理，相似批准带约束、不相似弃权升级，防负迁移。</p></section>
 <section class="slide"><h2>Generalization, measured</h2><p><code>--eval</code>: 18-case synthetic suite over promoted shared precedents — <span class="num">18/18, FP=0</span>, vs naive-keyword baseline <span class="num">11/18, FP=7</span> and abstain-all/no-memory <span class="num">9/18, recall=0</span>; 12-case compositional held-out 12/12; 51-case adversarial negation-scope set 51/51 (negated exclusions hit, bare exclusions abstain, negation never leaks across a clause break); 36/36 case/noise invariance. Transparent term-group + exclusion + negation rule; labelled synthetic, not a real-world accuracy claim.</p>
@@ -37,7 +37,7 @@ a{color:#7fd4ff}
 <section class="slide"><h2>Numbers, honestly labelled</h2><p>Trace ~1.8k vs raw replay 10,360 chars (~82% less); refund ~0.9k vs 10,800 (~91.6% less).</p>
 <p>Synthetic thread, re-measured every run, exact chars vary with timestamps — demo magnitude, not a real-world saving claim.</p>
 <p class="zh">中文：数字为合成口径、每跑重测，不冒充真实节省。</p></section>
-<section class="slide"><h2>Technical (20%)</h2><ul><li>233 offline tests pass, stdlib only, $0 USD to reproduce.</li>
+<section class="slide"><h2>Technical (25%)</h2><ul><li>233 offline tests pass, stdlib only, $0 USD to reproduce.</li>
 <li>CLI asserts the known-pattern invariant and exits non-zero rather than faking success.</li>
 <li>Durable store: thread-safe, atomic snapshots, tampered snapshot rejected; audit export escaped, no JS.</li></ul>
 <p class="zh">中文：233 测、零依赖、失败响亮退出。</p></section>

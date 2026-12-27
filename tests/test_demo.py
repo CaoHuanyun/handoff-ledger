@@ -5899,11 +5899,11 @@ class JudgeQuickstartTest(unittest.TestCase):
         self.assertIn("set 51/51", outline)
         self.assertNotIn("set 18/18", outline)
         # Scoring-dimension labels (2026-12-24): Meko/Impact/Technical
-        # slides carried their weights but Innovation (15%) and
+        # slides carried their weights but Innovation (25%) and
         # Presentation (10%) were unlabelled in deck and outline, so a
         # judge scanning the deck could not map two of five criteria.
-        for needle in ("Scoring map", "Meko usage 30%", "Impact 25%",
-                       "Technical 20%", "Innovation (15%)",
+        for needle in ("Scoring map", "Meko usage 25%", "Impact 15%",
+                       "Technical 25%", "Innovation (25%)",
                        "Presentation (10%)"):
             self.assertIn(needle, html, needle)
             self.assertIn(needle.replace(" (", " (").replace(

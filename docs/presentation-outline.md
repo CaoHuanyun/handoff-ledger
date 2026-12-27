@@ -14,14 +14,14 @@
 1. **Title** — Handoff Ledger: every agent decision shows its work.
    ContextCon theme 07 (Show Your Work). One line: decisions, evidence
    and rejected options live in one shared Meko datapack. Scoring map:
-   Meko usage 30% (slide 4) / Impact 25% (slides 6-7) / Technical 20%
-   (slide 10) / Innovation 15% (slide 3) / Presentation 10% (deck +
+   Meko usage 25% (slide 4) / Impact 15% (slides 6-7) / Technical 25%
+   (slide 10) / Innovation 25% (slide 3) / Presentation 10% (deck +
    72s video + 3-minute quickstart).
    中文：标题页——每个 agent 决策都亮出依据，主题 07。
 2. **Problem** — Three agents solved the outage; ask the fourth why and
    it has no idea. Handoffs lose the *why*: rejected options and their
    reasons vanish between sessions. 中文：交接丢「为什么」，被否方案不可见。
-3. **Mechanism — Innovation (15%)** — Private memory is owner-scoped; promotion is the only
+3. **Mechanism — Innovation (25%)** — Private memory is owner-scoped; promotion is the only
    gate into shared context. Approver reads the decision trace, not the
    chat. Rejected options are first-class shared context.
    中文：私有记忆按属主隔离，晋升是进共享上下文的唯一闸门。
@@ -39,11 +39,11 @@
    "Never solve it twice." Cold-start second-shift brief from shared
    context alone, zero conversation history.
    中文：第二票命中共享记忆；冷启动班次只靠共享上下文出 brief。
-6. **Second domain (Impact 25%)** — Refund precedent: first refund
+6. **Second domain (Impact 15%)** — Refund precedent: first refund
    teaches, second decided `approved in full (shared precedent)` by a
    different agent, rejected option visible. Not a single-scene toy.
    中文：退款先例证明非单场景玩具。
-7. **Third domain + abstention (Impact 25%)** — Break-glass access:
+7. **Third domain + abstention (Impact 15%)** — Break-glass access:
    read-only precedent approves the similar request with its
    constraints (30 minutes, audit-logged); permanent write/delete
    escalates. Negative transfer guarded (`--access`).
@@ -62,7 +62,7 @@
    thread, re-measured every run, exact chars vary with timestamps —
    demo magnitude, not a real-world saving claim.
    中文：数字为合成口径、每跑重测，不冒充真实节省。
-10. **Technical (20%)** — 233 offline tests pass, stdlib only, $0 to
+10. **Technical (25%)** — 233 offline tests pass, stdlib only, $0 to
    reproduce; CLI asserts the known-pattern invariant and exits
    non-zero rather than faking success; durable store with atomic
    snapshots, tampered snapshot rejected; audit export escaped, no JS.

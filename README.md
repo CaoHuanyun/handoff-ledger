@@ -140,10 +140,10 @@ not a real-world accuracy claim).
 
 | Criterion (weight) | See it in | 中文对照 |
 |---|---|---|
-| Meko usage (30%) | Primitive table above; promotion beat in the brief; `run_meko_story.py` end-to-end on self-hosted Meko 1.20261215.0 (local, labelled; cloud datapack created 2026-12-25, per-method cloud verification passed 2026-12-27) | 上表原语映射；brief 中的 private→shared 晋升；本地版端到端真跑（标注 local）；云端包已建成、逐方法云验证2026-12-27已通过 |
-| Impact / usefulness (25%) | Second ticket `known-pattern` + `--refund` shared-precedent + `--access` abstention on dissimilar request + `--eval` 18-case generalization suite with naive/abstain baselines + 12 held-out + measured trace-vs-raw numbers | 第二票命中共享记忆 + 退款先例 + 访问场景不相似弃权 + 18例泛化套件+基线对比+12例held-out + 实测轨迹/原始回放对比 |
-| Technical execution (20%) | `python3 -m unittest discover -s tests` (stdlib only, offline); `--json`/`--html` audit exports; durable thread-safe snapshot store + synthetic scale bench (`python3 bench.py`) | 离线零依赖测试全套；JSON/HTML 审计导出；持久化并发快照存储+合成规模 bench |
-| Innovation (15%) | Rejected options with reasons are first-class shared context in every brief line | 被否方案及理由是一等共享上下文，每行 brief 可见 |
+| Meko usage (25%) | Primitive table above; promotion beat in the brief; `run_meko_story.py` end-to-end on self-hosted Meko 1.20261215.0 (local, labelled; cloud datapack created 2026-12-25, per-method cloud verification passed 2026-12-27) | 上表原语映射；brief 中的 private→shared 晋升；本地版端到端真跑（标注 local）；云端包已建成、逐方法云验证2026-12-27已通过 |
+| Impact / usefulness (15%) | Second ticket `known-pattern` + `--refund` shared-precedent + `--access` abstention on dissimilar request + `--eval` 18-case generalization suite with naive/abstain baselines + 12 held-out + measured trace-vs-raw numbers | 第二票命中共享记忆 + 退款先例 + 访问场景不相似弃权 + 18例泛化套件+基线对比+12例held-out + 实测轨迹/原始回放对比 |
+| Technical execution (25%) | `python3 -m unittest discover -s tests` (stdlib only, offline); `--json`/`--html` audit exports; durable thread-safe snapshot store + synthetic scale bench (`python3 bench.py`) | 离线零依赖测试全套；JSON/HTML 审计导出；持久化并发快照存储+合成规模 bench |
+| Innovation (25%) | Rejected options with reasons are first-class shared context in every brief line | 被否方案及理由是一等共享上下文，每行 brief 可见 |
 | Presentation (10%) | This 3-minute quickstart with expected output; `docs/demo-script.md` (<5 min); `docs/presentation.html` (12-slide presentation, print-ready) + `docs/presentation-outline.md`; `docs/architecture.svg` one-page diagram | 本页 3 分钟快速上手含预期输出；演示脚本 <5 分钟；一页架构图 |
 
 ## Real vs synthetic vs pending
