@@ -76,7 +76,7 @@
    semantic search miss worked around via readback merge; no artifact
    list tool in MCP — datapack-side artifact index implemented and
    unit-tested cross-session, live re-verification pending.
-   中文：本地版实证；云端包已于 2026-12-25 建成（#589 已解除），逐方法云验证待跑；LLM适配器已实现待key真跑、两个上游缺口披露。
+   中文：本地版实证；云端包已于 2026-12-25 建成（#589 已解除），逐方法云验证2026-12-27已通过；LLM适配器已实现待key真跑、两个上游缺口披露。
 12. **Close — Presentation (10%)** — Every agent remembers. Every decision shows its work.
     Repo URL + `python3 -m handoff_ledger.cli --help` (3-minute judge
     quickstart with expected output in README).
