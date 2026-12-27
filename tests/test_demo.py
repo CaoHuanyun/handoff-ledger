@@ -5812,7 +5812,7 @@ class JudgeQuickstartTest(unittest.TestCase):
         for needle in ("https://youtu.be/ZAXPusjomIE",
                        "python3 -m handoff_ledger.cli",
                        "Honest limits", "local,",
-                       "cloud datapack created 2026-12-25",
+                       "per-method on Meko Cloud (2026-12-27",
                        "![Handoff Ledger architecture",
                        "](docs/architecture.svg)"):
             self.assertIn(needle, first, needle)
