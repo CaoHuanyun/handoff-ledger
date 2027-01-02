@@ -121,6 +121,30 @@ class DurableStoreTest(unittest.TestCase):
                 self.assertFalse(os.path.exists(refused))
             finally:
                 durable_mod.MAX_SNAPSHOT_BYTES = real_cap
+            # Non-regular snapshot path: a FIFO with no writer
+            # blocked restore forever on open() (probe 2027-01-01
+            # 19:42, still blocked after 2s) and a directory raised
+            # IsADirectoryError instead of the ValueError every
+            # other corrupt snapshot gets. Refuse both up front.
+            if hasattr(os, "mkfifo"):
+                fifo = os.path.join(d, "snap.fifo")
+                os.mkfifo(fifo)
+                with self.assertRaises(ValueError):
+                    store.restore_snapshot(fifo)
+                # Write side (probe 2027-01-01 19:55): save onto an
+                # existing FIFO silently os.replace()d it away --
+                # the FIFO was destroyed and replaced by a regular
+                # file; save onto a directory leaked IsADirectoryError
+                # with the tmp path. Refuse non-regular targets with
+                # ValueError and leave them untouched.
+                import stat as _stat
+                with self.assertRaises(ValueError):
+                    store.save_snapshot(fifo)
+                self.assertTrue(_stat.S_ISFIFO(os.lstat(fifo).st_mode))
+            with self.assertRaises(ValueError):
+                store.restore_snapshot(d)
+            with self.assertRaises(ValueError):
+                store.save_snapshot(d)
             # Failed restores left the live store untouched.
             self.assertEqual([x.id for x in store.decisions()], ["dec_1"])
 
@@ -300,6 +324,29 @@ class ModelBodySwapTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             agent.run(store, "checkout again?")
         self.assertEqual(len(store.decisions()), 1)  # nothing recorded
+        # Invalid agent/question must refuse BEFORE propose(): the
+        # store gate runs after the body, so a blank agent or
+        # question spent a (possibly paid, external) model call --
+        # shared memories included -- on a decision that could
+        # never be recorded (probe).
+        class CountingBody:
+            def __init__(self):
+                self.calls = 0
+
+            def propose(self, context):
+                self.calls += 1
+                return {"choice": "c", "evidence": ["e"],
+                        "rejected": [{"option": "o", "reason": "r"}],
+                        "confidence": 0.5}
+
+        for name, question in (("  ", "q?"), ("agent", "  "),
+                               ("agent", 123),
+                               ("agent", "bad\ud800")):
+            body = CountingBody()
+            with self.assertRaises(ValueError):
+                ModelBackedAgent(name, body).run(
+                    LocalMemoryStore(), question)
+            self.assertEqual(body.calls, 0, (name, question))
 
     def test_no_precedent_escalates_instead_of_guessing(self):
         store = LocalMemoryStore()
@@ -330,7 +377,38 @@ class ModelBodySwapTest(unittest.TestCase):
                 ("Can we go on holiday?",
                  "turn monitoring on for checkout"),
                 ("Is the office open?",
-                 "the checkout precedent applies")):
+                 "the checkout precedent applies"),
+                # "news" is not the plural of "new": folding it to
+                # "new" stretched a precedent on a false overlap
+                # (probe 2027-01-02 05:03).
+                ("New vendor onboarding?",
+                 "news bulletin posted for the office"),
+                # Irregular fold must not stretch: men->man does
+                # not hit the distinct token "human" (probe
+                # 2027-01-02 05:40).
+                ("Men on call tonight?",
+                 "human resources policy applies"),
+                # -ves fold must not stretch to distinct tokens
+                # (probe 2027-01-02 05:48).
+                ("Wolf sighting report?",
+                 "wolverine tracks were logged"),
+                # -oes fold must not stretch to distinct tokens
+                # (probe 2027-01-02 05:51).
+                ("Hero review?",
+                 "heroin policy applies to the site"),
+                # -ices fold must not stretch (probe 2027-01-02
+                # 06:03): index candidate must not hit "indexing"
+                # via substring, only whole tokens count.
+                ("Index rebuild?",
+                 "indexing jobs were paused"),
+                # -ies fold must not stretch (probe 2027-01-02
+                # 06:06): movie candidate must not hit "moving".
+                ("Movie night?",
+                 "moving boxes were stacked by the door"),
+                # -men fold must not stretch (probe 2027-01-02
+                # 06:10): fireman must not hit "human".
+                ("Fireman roster?",
+                 "human resources policy applies")):
             self.assertIn("escalate", choice(question, memory),
                           (question, memory))
         for question, memory in (
@@ -338,7 +416,113 @@ class ModelBodySwapTest(unittest.TestCase):
                 ("Refund policy?",
                  "refunds are never issued for permanent grants"),
                 ("Chargeback handling?",
-                 "chargebacks escalate to finance")):
+                 "chargebacks escalate to finance"),
+                # -ses plurals of -se stems (cases/responses/
+                # databases) folded to cas/respons/databas and
+                # missed their singulars; alias/aliases likewise
+                # (probe 2027-01-02 05:03). Sibilant plurals
+                # (classes/statuses) keep hitting as guards.
+                ("What about this case?",
+                 "prior cases were approved"),
+                ("Response time for refunds?",
+                 "responses were slow last week"),
+                ("Database migration plan?",
+                 "databases were migrated in June"),
+                ("Alias for the account?",
+                 "aliases are listed in the runbook"),
+                ("Class schedule?",
+                 "classes run on Mondays"),
+                ("Status page update?",
+                 "statuses are posted hourly"),
+                # -sis/-ses irregular plurals (probe 2027-01-02
+                # 05:25): analyses/crises/theses missed singulars.
+                ("Analysis of the outage?",
+                 "prior analyses were approved"),
+                ("Crisis response plan?",
+                 "crises escalate to finance"),
+                ("Thesis review?",
+                 "theses are listed in the runbook"),
+                # Irregular plurals (probe 2027-01-02 05:40):
+                # children/men/women/feet/teeth/geese/mice/people
+                # missed their singulars and abstained.
+                ("Child safety policy?",
+                 "children must be supervised"),
+                ("Man on call tonight?",
+                 "men rotate on the roster"),
+                ("Woman leading the review?",
+                 "women lead the reviews"),
+                ("Foot injury report?",
+                 "feet were checked after the drill"),
+                ("Tooth pain claim?",
+                 "teeth claims need a dentist note"),
+                ("Goose migration alert?",
+                 "geese were seen near the lake"),
+                ("Mouse in the server room?",
+                 "mice were reported last winter"),
+                ("Person accountable for this?",
+                 "people are accountable by name"),
+                # -ves plurals (probe 2027-01-02 05:48):
+                # lives/knives/wolves/leaves/shelves/halves
+                # folded to live/knive/wolve/leave/shelve/halve
+                # and missed life/knife/wolf/leaf/shelf/half.
+                ("Life safety policy?",
+                 "lives were saved by the drill"),
+                ("Knife handling rules?",
+                 "knives are stored in the drawer"),
+                ("Wolf sighting report?",
+                 "wolves were seen near the fence"),
+                ("Leaf cleanup schedule?",
+                 "leaves were cleared from the path"),
+                ("Shelf restocking plan?",
+                 "shelves were restocked on Monday"),
+                ("Half day policy?",
+                 "halves of the team rotate weekly"),
+                # -oes plurals (probe 2027-01-02 05:51):
+                # potatoes/heroes/echoes/tomatoes folded to
+                # potatoe/heroe/echoe/tomatoe and missed their
+                # singulars; shoes->shoe keeps hitting as guard.
+                ("Potato storage rules?",
+                 "potatoes are stored in the cellar"),
+                ("Hero review?",
+                 "heroes are listed in the report"),
+                ("Echo check procedure?",
+                 "echoes were heard in the hall"),
+                ("Tomato supply plan?",
+                 "tomatoes arrive on Friday"),
+                ("Shoe policy?",
+                 "shoes are required on site"),
+                # -ices plurals (probe 2027-01-02 06:03):
+                # indices/matrices/vertices/appendices folded to
+                # indice/matrice/vertice/appendice and missed
+                # index/matrix/vertex/appendix; prices->price
+                # keeps hitting as guard.
+                ("Index rebuild?",
+                 "indices were rebuilt overnight"),
+                ("Matrix review?",
+                 "matrices are listed in the appendix"),
+                ("Vertex check?",
+                 "vertices were plotted on the chart"),
+                ("Appendix update?",
+                 "appendices were revised in June"),
+                ("Price policy?",
+                 "prices are posted on the site"),
+                # -ies plurals of -ie stems (probe 2027-01-02
+                # 06:06): movies/cookies folded to movy/cooky
+                # and missed movie/cookie; policies->policy
+                # keeps hitting as guard.
+                ("Movie night?",
+                 "movies are screened on Fridays"),
+                ("Cookie policy?",
+                 "cookies are stored in the jar"),
+                ("Policy review?",
+                 "policies are listed in the handbook"),
+                # -men compound plurals (probe 2027-01-02
+                # 06:10): firemen/policemen missed fireman/
+                # policeman; only bare men/women were mapped.
+                ("Fireman roster?",
+                 "firemen rotate nightly"),
+                ("Policeman on duty?",
+                 "policemen patrol the site")):
             self.assertEqual("apply shared precedent",
                              choice(question, memory),
                              (question, memory))

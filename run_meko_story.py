@@ -70,7 +70,9 @@ def main(argv=None):
         "memory_count", "knowledge_count", "collective_memory_count")})
 
     store = MekoAdapterStore(
-        LiveMekoTransport(client, datapack_id), datapack_id,
+        LiveMekoTransport(
+            client, datapack_id,
+            knowledge_upload="file" if scope == "local" else "document"), datapack_id,
         QuotaBudget(turns_limit=1000, memory_adds_limit=10000))
     for title, body in RUNBOOK:
         store.add_knowledge(KnowledgeDoc(title=title, body=body))

@@ -1,35 +1,42 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="430" viewBox="0 0 920 430" font-family="system-ui,sans-serif">
-<rect width="920" height="430" fill="#0f1115"/>
-<text x="30" y="40" fill="#e8eaf0" font-size="22" font-weight="700">Handoff Ledger — shared memory is the audit trail</text>
-<text x="30" y="64" fill="#9fb0cc" font-size="13">Every decision stored with evidence + rejected alternatives · private memory owner-scoped until promoted · cold-start brief from shared context alone</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="460" viewBox="0 0 920 460" font-family="system-ui,sans-serif" role="img" aria-labelledby="svg-title svg-desc">
+<title id="svg-title">Handoff Ledger — shared memory is the audit trail</title>
+<desc id="svg-desc">Handoff Ledger architecture: intake, investigator and approver share one governed Meko datapack; promotion is the single gate from private to shared memory</desc>
+<rect width="920" height="460" fill="#0f1115"/>
+<text x="30" y="38" fill="#e8eaf0" font-size="22" font-weight="700">Handoff Ledger — shared memory is the audit trail</text>
+<text x="30" y="60" fill="#9fb0cc" font-size="13">Every decision stored with evidence + rejected alternatives · private memory</text>
+<text x="30" y="78" fill="#9fb0cc" font-size="13">owner-scoped until promoted · cold-start brief from shared context alone</text>
 <g font-size="14" fill="#e8eaf0">
-<rect x="30" y="100" width="170" height="64" rx="10" fill="#191d26" stroke="#2c3345"/>
-<text x="50" y="128" font-weight="700">1 · Intake</text><text x="50" y="150" fill="#9fb0cc" font-size="12">checks shared memory first</text>
-<rect x="250" y="100" width="190" height="64" rx="10" fill="#191d26" stroke="#2c3345"/>
-<text x="270" y="128" font-weight="700">2 · Investigator</text><text x="270" y="150" fill="#9fb0cc" font-size="12">runbook + root-cause decision</text>
-<rect x="490" y="100" width="170" height="64" rx="10" fill="#191d26" stroke="#2c3345"/>
-<text x="510" y="128" font-weight="700">3 · Approver</text><text x="510" y="150" fill="#9fb0cc" font-size="12">reads trace, not chat log</text>
-<rect x="710" y="100" width="180" height="64" rx="10" fill="#14301c" stroke="#2e7d4f"/>
-<text x="730" y="128" font-weight="700">Ticket 2</text><text x="730" y="150" fill="#bfe6cf" font-size="12">known-pattern, instantly</text>
-<path d="M200 132 H250 M440 132 H490 M660 132 H710" stroke="#7aa2ff" stroke-width="2" marker-end="url(#a)"/>
-<rect x="250" y="210" width="410" height="96" rx="12" fill="#101a2e" stroke="#2456d6"/>
-<text x="275" y="240" font-weight="700">One governed store — Meko datapack in production</text>
-<text x="275" y="264" fill="#9fb0cc" font-size="12">conversations · memory · shared memory · knowledge · artifacts · decision traces</text>
-<text x="275" y="286" fill="#9fb0cc" font-size="12">promotion private → shared is the single gate into shared context</text>
-<path d="M345 164 V210 M575 164 V210" stroke="#7aa2ff" stroke-width="2" marker-end="url(#a)"/>
-<rect x="30" y="210" width="170" height="96" rx="10" fill="#191d26" stroke="#2c3345"/>
-<text x="50" y="240" font-weight="700">Private memory</text>
-<text x="50" y="264" fill="#9fb0cc" font-size="12">owner-scoped; other</text>
-<text x="50" y="282" fill="#9fb0cc" font-size="12">agents cannot recall it</text>
-<path d="M200 258 H250" stroke="#e0a800" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#a)"/>
-<text x="196" y="248" fill="#e0a800" font-size="11">promote</text>
-<rect x="710" y="210" width="180" height="96" rx="10" fill="#191d26" stroke="#2c3345"/>
-<text x="730" y="240" font-weight="700">Second shift</text>
-<text x="730" y="264" fill="#9fb0cc" font-size="12">cold-start brief: decision,</text>
-<text x="730" y="282" fill="#9fb0cc" font-size="12">evidence, rejected + why</text>
-<path d="M660 258 H710" stroke="#7aa2ff" stroke-width="2" marker-end="url(#a)"/>
-<text x="30" y="350" fill="#9fb0cc" font-size="12">Local build: deterministic agents + durable snapshot store (thread-safe, atomic JSON) · Verified end-to-end on self-hosted Meko 1.20261215.0 (local); cloud datapack created 2026-12-25, per-method cloud verification passed 2026-12-27</text>
-<text x="30" y="374" fill="#9fb0cc" font-size="12">Run: python3 -m handoff_ledger.cli · second domain: --refund · audit page: --html</text>
+<rect x="30" y="98" width="170" height="64" rx="10" fill="#191d26" stroke="#2c3345"/>
+<text x="44" y="126" font-weight="700">1 · Intake</text><text x="44" y="148" fill="#9fb0cc" font-size="11">checks shared memory first</text>
+<rect x="250" y="98" width="190" height="64" rx="10" fill="#191d26" stroke="#2c3345"/>
+<text x="264" y="126" font-weight="700">2 · Investigator</text><text x="264" y="148" fill="#9fb0cc" font-size="11">runbook + root-cause decision</text>
+<rect x="490" y="98" width="170" height="64" rx="10" fill="#191d26" stroke="#2c3345"/>
+<text x="504" y="126" font-weight="700">3 · Approver</text><text x="504" y="148" fill="#9fb0cc" font-size="11">reads trace, not chat log</text>
+<rect x="710" y="98" width="180" height="64" rx="10" fill="#14301c" stroke="#2e7d4f"/>
+<text x="724" y="126" font-weight="700">Ticket 2</text><text x="724" y="148" fill="#bfe6cf" font-size="11">known-pattern, instantly</text>
+<path d="M200 130 H250 M440 130 H490 M660 130 H710" stroke="#7aa2ff" stroke-width="2" marker-end="url(#a)"/>
+<rect x="250" y="202" width="410" height="118" rx="12" fill="#101a2e" stroke="#2456d6"/>
+<text x="265" y="230" font-size="13" font-weight="700">One governed store — Meko datapack in production</text>
+<text x="265" y="252" fill="#9fb0cc" font-size="12">conversations · memory · shared memory · knowledge ·</text>
+<text x="265" y="270" fill="#9fb0cc" font-size="12">artifacts · decision traces</text>
+<text x="265" y="292" fill="#9fb0cc" font-size="12">promotion private → shared is the single gate</text>
+<text x="265" y="310" fill="#9fb0cc" font-size="12">into shared context</text>
+<path d="M345 162 V202 M575 162 V202" stroke="#7aa2ff" stroke-width="2" marker-end="url(#a)"/>
+<rect x="30" y="202" width="170" height="118" rx="10" fill="#191d26" stroke="#2c3345"/>
+<text x="44" y="230" font-weight="700">Private memory</text>
+<text x="44" y="252" fill="#9fb0cc" font-size="12">owner-scoped; other</text>
+<text x="44" y="270" fill="#9fb0cc" font-size="12">agents cannot recall it</text>
+<path d="M200 261 H250" stroke="#e0a800" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#b)"/>
+<text x="196" y="251" fill="#e0a800" font-size="11">promote</text>
+<rect x="710" y="202" width="180" height="118" rx="10" fill="#191d26" stroke="#2c3345"/>
+<text x="724" y="230" font-weight="700">Second shift</text>
+<text x="724" y="252" fill="#9fb0cc" font-size="12">cold-start brief: decision,</text>
+<text x="724" y="270" fill="#9fb0cc" font-size="12">evidence, rejected + why</text>
+<path d="M660 261 H710" stroke="#7aa2ff" stroke-width="2" marker-end="url(#a)"/>
+<text x="30" y="354" fill="#9fb0cc" font-size="12">Local build: deterministic agents + durable snapshot store (thread-safe, atomic JSON) ·</text>
+<text x="30" y="374" fill="#9fb0cc" font-size="12">Verified end-to-end on self-hosted Meko 1.20261215.0 (local); cloud datapack created 2026-12-25,</text>
+<text x="30" y="394" fill="#9fb0cc" font-size="12">per-method cloud verification passed 2026-12-27</text>
+<text x="30" y="422" fill="#9fb0cc" font-size="12">Run: python3 -m handoff_ledger.cli · second domain: --refund · audit page: --html</text>
 </g>
-<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0 0 L7 3 L0 6 Z" fill="#7aa2ff"/></marker></defs>
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0 0 L7 3 L0 6 Z" fill="#7aa2ff"/></marker><marker id="b" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0 0 L7 3 L0 6 Z" fill="#e0a800"/></marker></defs>
 </svg>

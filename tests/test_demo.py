@@ -61,6 +61,75 @@ class MeasuredMetricAndAuditTest(unittest.TestCase):
         self.assertNotIn("<script>x</script>", page)
         self.assertIn("&lt;script&gt;", page)
         self.assertIn("Rejected:", page)
+        # Landmark (probe 2027-01-01): the generated audit page
+        # had no <main> (the deck got one, this page was missed),
+        # so screen-reader landmark navigation found no main
+        # region and the unnamed decision <section>s are not
+        # landmarks either. Exactly one <main> wrapping the
+        # heading and every decision row; visible text unchanged.
+        self.assertEqual(page.count("<main>"), 1)
+        self.assertEqual(page.count("</main>"), 1)
+        self.assertLess(page.index("<main>"), page.index("<h1>"))
+        self.assertGreater(page.index("</main>"),
+                           page.rindex("Rejected:"))
+        # List labels (probe 2027-01-01): "Evidence:"/"Rejected:"
+        # were bare <p> text before unlabelled <ul>s, so a
+        # screen reader listing lists got two anonymous lists
+        # per decision with no programmatic tie to their
+        # headings. aria-label names each list, with the
+        # displayed index: bare "Evidence"/"Rejected" repeat
+        # identically for every decision (probe 2027-01-01,
+        # two decisions -> two indistinguishable pairs), so
+        # list navigation could not tell whose list it was.
+        # Visible text unchanged.
+        self.assertIn('<p>Evidence:</p><ul aria-label="Evidence for decision 1">',
+                      page)
+        self.assertIn('<p>Rejected:</p><ul aria-label="Rejected for decision 1">',
+                      page)
+        # Section names (probe 2027-01-01): decision/artifacts
+        # <section>s were unnamed, so they are not landmarks and
+        # screen-reader region navigation cannot tell one
+        # decision from another. aria-labelledby ties each
+        # section to its own <h2> (unique ids, agent names may
+        # repeat); visible text unchanged.
+        self.assertIn('<section aria-labelledby="decision-1-heading">'
+                      '<h2 id="decision-1-heading" aria-label="'
+                      '&lt;script&gt;x&lt;/script&gt;, decision 1">',
+                      page)
+        # Heading/region names (probe 2027-01-01): the demo's
+        # two intake decisions both headed/region-named bare
+        # "intake", so heading and region navigation could not
+        # tell decision 1 from decision 4. The h2 aria-label
+        # carries the displayed index (section name follows via
+        # aria-labelledby); visible heading text unchanged.
+        dup = {"agent": "intake", "question": "q?", "choice": "c",
+               "confidence": 0.5, "evidence": ["e"],
+               "rejected": [{"option": "o", "reason": "r"}]}
+        page = render_audit_html({"decisions": [dup, dict(dup)],
+                                  "context_chars": {}})
+        self.assertIn('aria-label="intake, decision 1"', page)
+        self.assertIn('aria-label="intake, decision 2"', page)
+        self.assertEqual(page.count(">intake</h2>"), 2)
+        page = render_audit_html({"decisions": [],
+                                  "artifacts": ["x"],
+                                  "context_chars": {}})
+        self.assertIn('<section aria-labelledby="artifacts-heading">'
+                      '<h2 id="artifacts-heading">Artifacts</h2>'
+                      '<ul aria-label="Artifacts">', page)
+        # Invalid-decision section (probe 2027-01-01): the
+        # extra-key branch still emitted a bare unnamed
+        # <section>, the one section the naming above missed,
+        # so region navigation skipped exactly the invalid
+        # entry. aria-label with the displayed index names it
+        # uniquely; visible text unchanged.
+        page = render_audit_html(
+            {"decisions": [{"agent": "a",
+                            "approved_by": "ceo"}],
+             "context_chars": {}})
+        self.assertIn('<section aria-label="Invalid decision 1">'
+                      '<p>invalid; see JSON export</p></section>',
+                      page)
+        self.assertNotIn("<section>", page)
 
 
 class StoreIntegrityTest(unittest.TestCase):
@@ -511,6 +580,71 @@ class CanonicalEquivalenceAndDisplaySafetyTest(unittest.TestCase):
                 agent="alice", question="q", choice="c",
                 evidence=["caf\u00e9 evidence", "cafe\u0301 evidence"],
                 rejected=[{"option": "o", "reason": "r"}]))
+        # Probe 2027-01-01 20:02: the unaccented spelling is the
+        # same word to a reader (and to scenarios._normalize), yet
+        # "cafe" recalled nothing and choice "café plan" vs
+        # rejected "cafe plan" passed coherence.
+        self.assertEqual(len(s.search_memories(["cafe"])), 1)
+        self.assertEqual(len(s.search_knowledge(["cafe"])), 1)
+        with self.assertRaises(ValueError):
+            s.record_decision(Decision(
+                agent="alice", question="q", choice="caf\u00e9 plan",
+                evidence=["e"],
+                rejected=[{"option": "cafe plan", "reason": "r"}]))
+        with self.assertRaises(ValueError):
+            s.record_decision(Decision(
+                agent="alice", question="q", choice="c",
+                evidence=["caf\u00e9 evidence", "cafe evidence"],
+                rejected=[{"option": "o", "reason": "r"}]))
+        # Probe 2027-01-01 20:06: non-decomposing letters
+        # (œ/ø/æ/ł/đ/þ) survived the diacritic fold: the
+        # transliterated query recalled nothing and the
+        # œ/oe choice/rejected pair passed coherence.
+        s.add_memory(MemoryItem(text="\u0153uvre outage",
+                                source_agent="alice", shared=True,
+                                id="m2"))
+        self.assertEqual(len(s.search_memories(["oeuvre"])), 1)
+        with self.assertRaises(ValueError):
+            s.record_decision(Decision(
+                agent="alice", question="q",
+                choice="\u0153uvre plan", evidence=["e"],
+                rejected=[{"option": "oeuvre plan",
+                           "reason": "r"}]))
+        # Probe 2027-01-01 20:31: Cyrillic/Greek lookalikes
+        # (sc\u043ere / check\u043eut) read as the Latin word yet
+        # recalled nothing and passed choice/rejected coherence.
+        s.add_memory(MemoryItem(text="sc\u043ere outage",
+                                source_agent="alice", shared=True,
+                                id="m3"))
+        self.assertEqual(len(s.search_memories(["score"])), 1)
+        with self.assertRaises(ValueError):
+            s.record_decision(Decision(
+                agent="alice", question="q",
+                choice="check\u043eut plan", evidence=["e"],
+                rejected=[{"option": "checkout plan",
+                           "reason": "r"}]))
+        # Probe 2027-01-01 21:34: IPA/small-cap/dotless-i spellings
+        # scenarios._normalize already folds (ƒraud/deʟete/admın)
+        # were not folded by the store norm, so recall missed and
+        # the ƒraud/fraud choice pair passed coherence.
+        s.add_memory(MemoryItem(text="\u0192raud alert",
+                                source_agent="alice", shared=True,
+                                id="m4"))
+        self.assertEqual(len(s.search_memories(["fraud"])), 1)
+        s.add_memory(MemoryItem(text="de\u029fete record",
+                                source_agent="alice", shared=True,
+                                id="m5"))
+        self.assertEqual(len(s.search_memories(["delete"])), 1)
+        s.add_memory(MemoryItem(text="adm\u0131n login",
+                                source_agent="alice", shared=True,
+                                id="m6"))
+        self.assertEqual(len(s.search_memories(["admin"])), 1)
+        with self.assertRaises(ValueError):
+            s.record_decision(Decision(
+                agent="alice", question="q",
+                choice="\u0192raud plan", evidence=["e"],
+                rejected=[{"option": "fraud plan",
+                           "reason": "r"}]))
 
     def test_invisible_and_lookalike_only_identity_refused(self):
         s = LocalMemoryStore()
@@ -826,7 +960,12 @@ class TicketGateBriefAndSelfEvidenceTest(unittest.TestCase):
         # Ticket content was never read: billing/password tickets were
         # classified as checkout-5xx patterns (probe).
         for ticket in ("billing invoice typo, no outage",
-                       "password reset help", "checkout is slow"):
+                       "password reset help", "checkout is slow",
+                       # Direct symptom negation (probe 2027-01-01):
+                       # negated-verb / "no 5xx" forms classified
+                       # known-pattern before the fix.
+                       "Checkout is NOT returning 5xx, it is billing",
+                       "checkout timeout but no 5xx"):
             d = IntakeAgent().run(LocalMemoryStore(), ticket)
             self.assertTrue(d.choice.startswith("needs-triage"), ticket)
             self.assertEqual(d.memory_ids_used, [])
@@ -1041,6 +1180,53 @@ class NegationSurfaceNormTest(unittest.TestCase):
             source_agent="ops", tags=["checkout", "5xx"], shared=True))
         self.assertTrue(IntakeAgent().run(s, "checkout 5xx again")
                         .choice.startswith("known-pattern"))
+        # "No longer ruled out" affirms the same way (probe
+        # 2027-01-01 19:14): the retraction itself was withdrawn,
+        # so the pattern must not be suppressed; but "no longer
+        # valid" still negates.
+        s = LocalMemoryStore()
+        s.add_memory(MemoryItem(
+            text="checkout 5xx gateway timeout is no longer ruled out",
+            source_agent="ops", tags=["checkout", "5xx"], shared=True))
+        self.assertTrue(IntakeAgent().run(s, "checkout 5xx again")
+                        .choice.startswith("known-pattern"))
+        # Punctuation-split double negation affirms too (probe
+        # 2027-01-01 19:18): "no longer ruled/out" / "not ruled/out"
+        # hit the strong-phrase pre-pass in _negated_about, which
+        # lacked the affirmed-span removal _negated already had.
+        for txt in ("checkout 5xx gateway timeout is no longer ruled/out",
+                    "checkout 5xx gateway timeout is not ruled/out",
+                    "checkout 5xx gateway timeout is no longer false\u2014alarm"):
+            s = LocalMemoryStore()
+            s.add_memory(MemoryItem(text=txt, source_agent="ops",
+                                    tags=["checkout", "5xx"], shared=True))
+            self.assertTrue(IntakeAgent().run(s, "checkout 5xx again")
+                            .choice.startswith("known-pattern"), txt)
+        # Auxiliary/adverb between "not" and the affirmed phrase
+        # affirms too (probe 2027-01-01 19:22): "has not been /
+        # not yet / not at all ruled out" suppressed a real pattern.
+        for txt in ("checkout 5xx gateway timeout has not been ruled out",
+                    "checkout 5xx gateway timeout is not yet ruled out",
+                    "checkout 5xx gateway timeout is not at all ruled out",
+                    "checkout 5xx gateway timeout has not been ruled/out"):
+            s = LocalMemoryStore()
+            s.add_memory(MemoryItem(text=txt, source_agent="ops",
+                                    tags=["checkout", "5xx"], shared=True))
+            self.assertTrue(IntakeAgent().run(s, "checkout 5xx again")
+                            .choice.startswith("known-pattern"), txt)
+        # Genuine punctuation-split retraction still negates.
+        s = LocalMemoryStore()
+        s.add_memory(MemoryItem(
+            text="checkout 5xx gateway timeout is ruled/out",
+            source_agent="ops", tags=["checkout", "5xx"], shared=True))
+        self.assertTrue(IntakeAgent().run(s, "checkout 5xx again")
+                        .choice.startswith("new-pattern"))
+        s = LocalMemoryStore()
+        s.add_memory(MemoryItem(
+            text="checkout 5xx gateway timeout pattern no longer valid",
+            source_agent="ops", tags=["checkout", "5xx"], shared=True))
+        self.assertTrue(IntakeAgent().run(s, "checkout 5xx again")
+                        .choice.startswith("new-pattern"))
         # Invisible-split terms read as the words they render as.
         s = LocalMemoryStore()
         s.add_memory(MemoryItem(text="check\u200bout 5xx pattern",
@@ -2691,6 +2877,24 @@ class DedupSelectionOrderTest(unittest.TestCase):
         InvestigatorAgent().run(s)
         self.assertEqual([m.id for m in s.shared_memories()],
                          ["zzz-shared"])
+        # Same lesson in a reader-identical spelling (double space,
+        # fullwidth initial, zero-width split) is the same shared
+        # memory, not a second one: dedup compared NFC/casefold
+        # only, so each variant stacked a duplicate shared copy and
+        # inflated brief/match counts (probe 2027-01-01).
+        for variant in (learned.replace(" = ", "  =  "),
+                        learned.replace("Checkout", "Ｃheckout"),
+                        learned.replace("gateway", "gate\u200bway")):
+            sv = LocalMemoryStore()
+            for title, body in RUNBOOK:
+                sv.add_knowledge(KnowledgeDoc(title=title, body=body))
+            sv.add_memory(MemoryItem(
+                text=variant, source_agent="ops",
+                tags=["checkout", "5xx", "timeout"], shared=True,
+                id="variant-shared"))
+            InvestigatorAgent().run(sv)
+            self.assertEqual([m.id for m in sv.shared_memories()],
+                             ["variant-shared"], variant)
         s2 = LocalMemoryStore()
         s2.record_decision(Decision(
             agent="investigator", question="q",
@@ -2762,6 +2966,12 @@ class BoundedBriefTest(unittest.TestCase):
                 self.assertIn(mid, page)
         self.assertIn("status-post.md", page)
         self.assertIn(r["artifacts"][0]["sha256"], page)
+        # The 64-char sha256 (and long ids/URLs in evidence) are
+        # unbroken strings: without wrap CSS they overflow a phone
+        # viewport (~512px at 16px font > 360px) despite the
+        # viewport meta, forcing horizontal scroll (probe).
+        self.assertIn("overflow-wrap:anywhere", page)
+        self.assertNotIn("<script", page)
         big = {"decisions": [{
             "agent": "a", "id": f"d{i}", "created_at": 1000.0 + i,
             "question": "q" * 10000, "choice": "c", "confidence": 0.5,
@@ -2885,7 +3095,7 @@ class AuditLoneSurrogateTest(unittest.TestCase):
         # (unrecordable-content pin: the store refuses lone
         # surrogates at write, so cleaned rendering quoted a
         # trace that could never have been recorded).
-        self.assertIn("<h2>invalid; see JSON export</h2>", page)
+        self.assertIn(">invalid; see JSON export</h2>", page)
         self.assertNotIn("<li>ev</li>", page)
 
 
@@ -3156,8 +3366,13 @@ class AuditCreatedAtValidityTest(unittest.TestCase):
                 dict(base, created_at=bad)], "context_chars": {}})
             self.assertIn("d1 at invalid; see JSON export", page,
                           repr(bad))
+            self.assertNotIn("<time", page, repr(bad))
         # Valid stamps render ISO-8601 UTC first (auditor-readable)
         # with the exact stored value kept as "(epoch ...)".
+        # Probe 2027-01-01: the ISO stamp was bare text, so
+        # assistive tech / parsers got no machine-readable time;
+        # wrap it in <time datetime=...> (visible text unchanged),
+        # invalid stamps stay plain "invalid" with no <time>.
         for good, shown in (
                 (1000.0, "1970-01-01T00:16:40Z (epoch 1000.0)"),
                 (0, "1970-01-01T00:00:00Z (epoch 0)"),
@@ -3168,7 +3383,10 @@ class AuditCreatedAtValidityTest(unittest.TestCase):
                  "(epoch 2026-06-01T00:00:00+00:00)")):
             page = render_audit_html({"decisions": [
                 dict(base, created_at=good)], "context_chars": {}})
-            self.assertIn(f"d1 at {shown};", page, repr(good))
+            iso, _, rest = shown.partition(" ")
+            self.assertIn(
+                f'd1 at <time datetime="{iso}">{iso}</time> {rest};',
+                page, repr(good))
 
 
 class AuditEmptyEvidenceRejectedTest(unittest.TestCase):
@@ -3192,7 +3410,9 @@ class AuditEmptyEvidenceRejectedTest(unittest.TestCase):
                 "context_chars": {}})
             self.assertNotIn("<ul></ul>", page, (ev, rej))
             self.assertNotIn("<li></li>", page, (ev, rej))
-            self.assertIn("<p>Evidence:</p><ul><li>invalid; see "
+            self.assertIn("<p>Evidence:</p>"
+                          "<ul aria-label=\"Evidence for decision 1\">"
+                          "<li>invalid; see "
                           "JSON export</li></ul>", page, (ev, rej))
             self.assertIn("invalid; see JSON export</li></ul>"
                           "</section>", page, (ev, rej))
@@ -3226,9 +3446,11 @@ class AuditBlankRequiredFieldsTest(unittest.TestCase):
                            "memory_ids_used": [" ", ""]}],
             "artifacts": [{"name": " ", "sha256": "a" * 64}, ""],
             "context_chars": {}})
-        self.assertIn("<h2>invalid; see JSON export</h2>", page)
+        self.assertIn(">invalid; see JSON export</h2>", page)
         self.assertIn("<b>Decision:</b> invalid; see JSON export at "
-                      "1970-01-01T00:16:40Z (epoch 1000.0);", page)
+                      '<time datetime="1970-01-01T00:16:40Z">'
+                      "1970-01-01T00:16:40Z</time> (epoch 1000.0);",
+                      page)
         self.assertIn("<b>Memories consulted:</b> invalid; see JSON "
                       "export, invalid; see JSON export</p>", page)
         self.assertIn("<p><b>Q:</b> invalid; see JSON export</p>", page)
@@ -3240,7 +3462,7 @@ class AuditBlankRequiredFieldsTest(unittest.TestCase):
                       page)
         self.assertIn("<li>invalid; see JSON export</li></ul>"
                       "</section>", page)
-        self.assertNotIn("<h2> </h2>", page)
+        self.assertNotIn("> </h2>", page)
         self.assertNotIn("<li></li>", page)
         # Real values still render verbatim; empty memory list is
         # still the legitimate "none", not invalid.
@@ -3255,7 +3477,7 @@ class AuditBlankRequiredFieldsTest(unittest.TestCase):
                            "produced_by": "approver",
                            "sha256": "b" * 64}],
             "context_chars": {}})
-        self.assertIn("<h2>intake</h2>", page)
+        self.assertIn(">intake</h2>", page)
         self.assertIn("<b>Memories consulted:</b> none</p>", page)
         self.assertIn("<li>r.pdf (id art_9, produced by approver, "
                       "sha256 " + "b" * 64 + ")</li>", page)
@@ -3296,8 +3518,10 @@ class AuditCoherenceDuplicatesTest(unittest.TestCase):
             base, id="d9", created_at=1000.0, evidence=["log"],
             rejected=[{"option": "scale", "reason": "costly"}],
             memory_ids_used=["m1"])], "context_chars": {}})
-        self.assertIn("<b>Decision:</b> d9 at 1970-01-01T00:16:40Z "
-                      "(epoch 1000.0);", page)
+        self.assertIn("<b>Decision:</b> d9 at "
+                      '<time datetime="1970-01-01T00:16:40Z">'
+                      "1970-01-01T00:16:40Z</time> (epoch 1000.0);",
+                      page)
         # Audit page must be readable on a phone-width screen too.
         self.assertIn('name="viewport"', page)
         self.assertIn("<p><b>Choice:</b> rollback (confidence 0.5)</p>",
@@ -3395,7 +3619,7 @@ class AuditNonStringFieldTest(unittest.TestCase):
             "artifacts": [{"name": 7, "id": 8, "produced_by": 9,
                            "sha256": "a" * 64}],
             "context_chars": {}})
-        self.assertNotIn("<h2>True</h2>", page)
+        self.assertNotIn(">True</h2>", page)
         self.assertNotIn("Decision:</b> 123 ", page)
         self.assertNotIn("Memories consulted:</b> 42", page)
         self.assertNotIn("<li>123</li>", page)
@@ -3787,7 +4011,7 @@ class AuditNonCanonicalIdentityTest(unittest.TestCase):
              "artifacts": [{"id": " a1 ", "name": "r.pdf",
                             "produced_by": "alice  smith",
                             "sha256": "a" * 64}]})
-        self.assertNotIn("<h2> alice </h2>", page)
+        self.assertNotIn("> alice </h2>", page)
         self.assertNotIn(" d1  at", page)
         self.assertNotIn("alicesmith", page)
         self.assertNotIn("alice  smith", page)
@@ -3800,7 +4024,7 @@ class AuditNonCanonicalIdentityTest(unittest.TestCase):
              "artifacts": [{"id": "a1", "name": "r.pdf",
                             "produced_by": "alice smith",
                             "sha256": "a" * 64}]})
-        self.assertIn("<h2>alice smith</h2>", page)
+        self.assertIn(">alice smith</h2>", page)
         self.assertNotIn("invalid; see JSON export", page)
 
 
@@ -3828,7 +4052,7 @@ class AuditLookalikeIdentityTest(unittest.TestCase):
              "artifacts": [{"id": "a1", "name": "r.pdf",
                             "produced_by": "\u1d00lice",
                             "sha256": "a" * 64}]})
-        self.assertNotIn("<h2>\u0430lice</h2>", page)
+        self.assertNotIn(">\u0430lice</h2>", page)
         self.assertNotIn("\uff441 at", page)
         self.assertNotIn("\u1d00lice", page)
         self.assertGreaterEqual(
@@ -3840,7 +4064,7 @@ class AuditLookalikeIdentityTest(unittest.TestCase):
              "artifacts": [{"id": "a1", "name": "r.pdf",
                             "produced_by": "alice smith",
                             "sha256": "a" * 64}]})
-        self.assertIn("<h2>Jos\u00e9 \u674e</h2>", page)
+        self.assertIn(">Jos\u00e9 \u674e</h2>", page)
         self.assertNotIn("invalid; see JSON export", page)
 
 
@@ -3985,7 +4209,7 @@ class AuditDecisionExtraKeyTest(unittest.TestCase):
         bad = dict(base, approved_by="ceo")
         page = render_audit_html({"decisions": [bad],
                                   "context_chars": {}})
-        self.assertNotIn("<h2>alice</h2>", page)
+        self.assertNotIn(">alice</h2>", page)
         self.assertIn("invalid; see JSON export", page)
         many = [dict(base, id=f"d{i}",
                      created_at=1700000000 + i)
@@ -3996,7 +4220,7 @@ class AuditDecisionExtraKeyTest(unittest.TestCase):
         self.assertIn("earlier omitted, invalid", page)
         page = render_audit_html({"decisions": [base],
                                   "context_chars": {}})
-        self.assertIn("<h2>alice</h2>", page)
+        self.assertIn(">alice</h2>", page)
         self.assertNotIn("invalid; see JSON export", page)
 
 
@@ -5818,6 +6042,56 @@ class JudgeQuickstartTest(unittest.TestCase):
             self.assertIn(needle, first, needle)
         self.assertTrue(os.path.exists(os.path.join(
             os.path.dirname(readme), "docs", "architecture.svg")))
+        # Probe (judge path, 2027-01-01): architecture.svg subtitle
+        # (149 chars) and footer (232 chars) were single <text> lines
+        # wider than the 920-wide viewBox, and the centre-box
+        # primitives line overflowed its 410-wide rect -- the README
+        # diagram silently clipped its own explanation. Every line
+        # must fit the canvas (conservative 0.55em/char estimate);
+        # centre-box lines (x=265) must also fit the rect (ends 660).
+        import xml.etree.ElementTree as ET
+        svg = ET.parse(os.path.join(
+            os.path.dirname(readme), "docs", "architecture.svg"))
+        for el in svg.getroot().iter(
+                "{http://www.w3.org/2000/svg}text"):
+            fs = float(el.get("font-size") or 14)
+            for line in el.itertext():
+                x = float(el.get("x") or 0)
+                est_end = x + len(line) * fs * 0.55
+                self.assertLessEqual(est_end, 920, line)
+                if 260 <= x <= 280:
+                    self.assertLessEqual(est_end, 660, line)
+        # Arrowheads must match their shaft: the amber dashed
+        # "promote" arrow reused the blue marker, so its head
+        # rendered blue on an amber line (probe 2027-01-01).
+        ns = "{http://www.w3.org/2000/svg}"
+        markers = {}
+        for marker in svg.getroot().iter(ns + "marker"):
+            head = marker.find(ns + "path")
+            markers[marker.get("id")] = head.get("fill")
+        for path in svg.getroot().iter(ns + "path"):
+            ref = path.get("marker-end") or ""
+            if ref.startswith("url(#"):
+                self.assertEqual(
+                    markers[ref[5:-1]], path.get("stroke"), ref)
+        # Accessible name (probe 2027-01-01): the svg carried no
+        # <title>/<desc>/role, so opened directly (or read by a
+        # screen reader) it had no name at all -- the README alt
+        # text only exists in the Markdown layer. Title/desc reuse
+        # the visible heading and README alt verbatim.
+        root = svg.getroot()
+        self.assertEqual(root.get("role"), "img")
+        title = root.find(ns + "title")
+        desc = root.find(ns + "desc")
+        self.assertIsNotNone(title)
+        self.assertIsNotNone(desc)
+        self.assertEqual(
+            title.text,
+            "Handoff Ledger — shared memory is the audit trail")
+        self.assertIn("promotion is the single gate", desc.text)
+        self.assertEqual(
+            root.get("aria-labelledby"),
+            title.get("id") + " " + desc.get("id"))
 
     def test_refund_scenario_reachable_from_cli(self):
         # Probe (untested judge path): the second scenario existed only
@@ -5884,10 +6158,54 @@ class JudgeQuickstartTest(unittest.TestCase):
         # 92vh/3rem slides at desktop layout width, zoomed out.
         self.assertIn('name="viewport"', html)
         self.assertIn("@media (max-width:640px)", html)
+        # Language of parts (probe 2027-01-01): deck root is
+        # lang="en" but each slide carries a Chinese .zh note with
+        # no lang attribute, so screen readers pronounce the
+        # Chinese with English rules. Every .zh paragraph must
+        # declare lang="zh"; visible text unchanged.
+        self.assertEqual(html.count('class="zh"'), 12)
+        self.assertEqual(html.count('<p class="zh" lang="zh">'), 12)
+        # Landmark (probe 2027-01-01): deck had no <main>, so
+        # screen-reader landmark navigation found no main region
+        # and the 12 unnamed sections are not landmarks either.
+        # Exactly one <main> wrapping all slides; visible text
+        # unchanged, .slide:last-child still matches in print.
+        self.assertEqual(html.count("<main>"), 1)
+        self.assertEqual(html.count("</main>"), 1)
+        self.assertLess(html.index("<main>"),
+                        html.index('class="slide"'))
+        self.assertGreater(html.index("</main>"),
+                           html.rindex('class="slide"'))
+        # Slide names (probe 2027-01-01): all 12 slide
+        # <section>s were unnamed, so they are not landmarks
+        # and region navigation cannot tell one slide from
+        # another (the audit page sections were named, the
+        # deck was missed). aria-labelledby ties each slide
+        # to its own heading; visible text unchanged.
+        self.assertNotIn('<section class="slide">', html)
+        for n in range(1, 13):
+            self.assertIn(
+                '<section class="slide" '
+                'aria-labelledby="slide-%d-heading">' % n, html)
+            self.assertIn(' id="slide-%d-heading">' % n, html)
+        # Link preview (probe 2027-01-01): deck had no meta
+        # description, so sharing/searching the deck URL produced
+        # an arbitrary snippet instead of its own one-line summary.
+        # Reuse the deck's existing tagline verbatim; visible text
+        # and scoring copy unchanged.
+        self.assertEqual(
+            html.count('<meta name="description" content='
+                       '"Every agent decision shows its work.">'), 1)
         print_css = re.search(r"@media print\{(.+)\}\s*</style>",
                               html, re.S).group(1)
         self.assertIn("background:#fff", print_css)
         self.assertIn("color:#111", print_css)
+        # Print pagination: page-break-after:always on every slide
+        # includes the last one, so printing/PDF-ing the 12-slide
+        # deck appends a blank 13th page (probe 2027-01-01). The
+        # last slide must opt out; the other 11 keep their breaks.
+        self.assertIn(".slide:last-child{page-break-after:auto}",
+                      print_css)
         for url in ("https://github.com/CaoHuanyun/handoff-ledger",
                     "https://youtu.be/ZAXPusjomIE"):
             self.assertIn('href="%s"' % url, html, url)
@@ -5899,11 +6217,11 @@ class JudgeQuickstartTest(unittest.TestCase):
         self.assertIn("set 51/51", outline)
         self.assertNotIn("set 18/18", outline)
         # Scoring-dimension labels (2026-12-24): Meko/Impact/Technical
-        # slides carried their weights but Innovation (25%) and
+        # slides carried their weights but Innovation (15%) and
         # Presentation (10%) were unlabelled in deck and outline, so a
         # judge scanning the deck could not map two of five criteria.
-        for needle in ("Scoring map", "Meko usage 25%", "Impact 15%",
-                       "Technical 25%", "Innovation (25%)",
+        for needle in ("Scoring map", "Meko usage 30%", "Impact 25%",
+                       "Technical 20%", "Innovation (15%)",
                        "Presentation (10%)"):
             self.assertIn(needle, html, needle)
             self.assertIn(needle.replace(" (", " (").replace(

@@ -16,7 +16,7 @@ import unicodedata
 from datetime import datetime, timezone
 
 from .agents import _fit, _one_line
-from .memory_store import _require_str
+from .memory_store import _fold_diacritics, _require_str
 
 
 def _clean(value) -> str:
@@ -231,8 +231,11 @@ def _norm(value):
     # max-size lists cost minutes (probe: full suite 98s -> 256s).
     if re.fullmatch(r"[\x20-\x7e\t\n\r]*", text):
         return " ".join(text.casefold().split())
-    return " ".join(unicodedata.normalize(
-        "NFKC", _clean(text)).casefold().split())
+    # Diacritic fold matching the store norm: a hand-edited export
+    # with choice "café plan" / rejected "cafe plan" is the same
+    # self-contradiction record_decision refuses (probe 20:02).
+    return " ".join(_fold_diacritics(unicodedata.normalize(
+        "NFKC", _clean(text))).casefold().split())
 
 
 def _tail_coherence_bad(keys, cap, forbidden=None) -> bool:
@@ -328,7 +331,11 @@ def _created_display(value) -> str:
     iso = datetime.fromtimestamp(epoch, timezone.utc).strftime(
         "%Y-%m-%dT%H:%M:%SZ")
     raw = _fit_esc(value.strip() if type(value) is str else value, 200)
-    return f"{iso} (epoch {raw})"
+    # Machine-readable stamp too (probe 2027-01-01): bare ISO
+    # text gave assistive tech / parsers no datetime; <time>
+    # carries it, visible text unchanged. iso is strftime-built
+    # from a validated epoch, so no escaping needed here.
+    return f'<time datetime="{iso}">{iso}</time> (epoch {raw})'
 
 
 def _confidence(value) -> str:
@@ -1118,12 +1125,18 @@ def render_audit_html(result: dict) -> str:
                     + ("earlier omitted, invalid; see JSON export)</p>"
                        if omitted_bad else
                        "earlier omitted; full trace in JSON export)</p>"))
-    for d in decisions[-100:]:
+    for shown_idx, d in enumerate(decisions[-100:], 1):
         if set(d) - _DECISION_KEYS:
             # Extra-key decision (probe, see _decision_valid):
             # whole entry reads invalid, not a normal trace.
-            rows.append("<section><p>invalid; see JSON export"
-                        "</p></section>")
+            # Named like the valid sections below: a bare
+            # <section> is not a landmark, so region navigation
+            # skipped exactly the invalid entry; the displayed
+            # index keeps repeated invalid entries distinct.
+            rows.append(
+                f'<section aria-label="Invalid decision '
+                f'{shown_idx}"><p>invalid; see JSON export'
+                "</p></section>")
             continue
         # A bare-string evidence is one item, not one bullet per char.
         # Wrong-type inner containers read invalid like the
@@ -1250,14 +1263,38 @@ def render_audit_html(result: dict) -> str:
                     or not all(_identity_valid(m)
                                for m in raw_mem[20:])
                     else f", ... and {len(raw_mem) - 20} more omitted")
+        # Named sections: unnamed <section>s are not landmarks,
+        # so region navigation could not tell decisions apart.
+        # aria-labelledby ties each to its <h2>; the id uses the
+        # displayed index (agent names may repeat), visible
+        # text unchanged (probe). The heading name needs the
+        # index too: the demo's two intake decisions were both
+        # headed/region-named bare "intake" (probe), so the h2
+        # aria-label carries ", decision {idx}" -- the section
+        # name follows via aria-labelledby, visible text same.
+        # {agent} is html-escaped (quotes included), so reusing
+        # it inside the attribute cannot break out of it.
         rows.append(
-            "<section><h2>{agent}</h2>"
+            '<section aria-labelledby="decision-{idx}-heading">'
+            '<h2 id="decision-{idx}-heading" '
+            'aria-label="{agent}, decision {idx}">{agent}</h2>'
             "<p><b>Decision:</b> {did} at {created}; "
             "<b>Memories consulted:</b> {mem}</p>"
             "<p><b>Q:</b> {q}</p>"
             "<p><b>Choice:</b> {c} (confidence {conf})</p>"
-            "<p>Evidence:</p><ul>{ev}</ul>"
-            "<p>Rejected:</p><ul>{rej}</ul></section>".format(
+            # aria-label ties each list to its heading for
+            # screen readers; the bare <p> labels alone left
+            # two anonymous lists per decision (probe). The
+            # displayed index rides along: bare "Evidence"/
+            # "Rejected" repeat identically per decision, so
+            # list navigation could not tell whose list it
+            # was (probe, two decisions); visible text same.
+            "<p>Evidence:</p><ul aria-label=\"Evidence for "
+            "decision {idx}\">{ev}</ul>"
+            "<p>Rejected:</p><ul aria-label=\"Rejected for "
+            "decision {idx}\">{rej}</ul>"
+            "</section>".format(
+                idx=shown_idx,
                 agent=_identity_or_invalid(d.get("agent", "")),
                 did=("invalid; see JSON export"
                      if id_counts.get(_norm(d.get("id", "")), 0) > 1
@@ -1327,7 +1364,9 @@ def render_audit_html(result: dict) -> str:
                              for a in artifacts[100:])
                       else f"<li>... and {len(artifacts) - 100} "
                            "more artifacts omitted</li>")
-        rows.append(f"<section><h2>Artifacts</h2><ul>{items}</ul>"
+        rows.append(f'<section aria-labelledby="artifacts-heading">'
+                    f'<h2 id="artifacts-heading">Artifacts</h2>'
+                    f"<ul aria-label=\"Artifacts\">{items}</ul>"
                     "</section>")
     ctx = result.get("context_chars", {}) \
         if not ctx_bad else {}
@@ -1501,7 +1540,14 @@ def render_audit_html(result: dict) -> str:
     return ("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, "
             "initial-scale=1\">"
-            "<title>Handoff Ledger audit</title></head><body>"
-            "<h1>Handoff Ledger -- decision audit</h1>"
+            "<title>Handoff Ledger audit</title>"
+            # Unbroken sha256/ids/URLs overflow phone viewports
+            # without wrap CSS (probe); still no JS.
+            "<style>body{overflow-wrap:anywhere}</style></head><body>"
+            # Exactly one <main> landmark wrapping heading + rows:
+            # without it screen-reader landmark navigation finds
+            # no main region (unnamed <section>s are not
+            # landmarks); visible text unchanged (probe).
+            "<main><h1>Handoff Ledger -- decision audit</h1>"
             + top_invalid + metric + "".join(rows)
-            + "</body></html>\n")
+            + "</main></body></html>\n")

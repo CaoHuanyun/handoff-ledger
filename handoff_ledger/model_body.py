@@ -25,7 +25,7 @@ import unicodedata
 import urllib.request
 from typing import Callable, Protocol
 
-from .memory_store import MemoryStore
+from .memory_store import MemoryStore, _require_str
 from .models import Decision
 
 
@@ -118,13 +118,93 @@ def _content_tokens(text: str) -> set[str]:
                           flags=re.UNICODE):
         if tok in _STOPWORDS:
             continue
-        if len(tok) > 4 and tok.endswith("ies"):
+        # Probe 2027-01-02 05:03: -ses plurals of -se stems
+        # (cases/responses/databases) folded to cas/respons/
+        # databas and missed their singulars, alias folded to
+        # alia beside aliases->alias, and invariant "news"
+        # folded to "new", stretching a precedent on a false
+        # overlap. -ses spelling is ambiguous (cases = case+s,
+        # aliases = alias+es), so emit both candidate stems;
+        # the non-word candidate (cas/alia) cannot false-hit a
+        # real singular, and each real singular hits its own.
+        # Probe 2027-01-02 05:40: irregular plurals
+        # (children/men/women/feet/teeth/geese/mice/people)
+        # missed their singulars under the suffix folds below
+        # (children->children, men->men) and shared precedents
+        # were abstained on. Map them to the singular; the map
+        # is closed, so distinct tokens (human vs men->man)
+        # cannot false-hit.
+        irregular = {"children": "child", "men": "man",
+                     "women": "woman", "feet": "foot",
+                     "teeth": "tooth", "geese": "goose",
+                     "mice": "mouse", "people": "person"}
+        if tok in irregular:
+            tok = irregular[tok]
+        elif len(tok) > 5 and tok.endswith("men"):
+            # Probe 2027-01-02 06:10: -men compound plurals
+            # (firemen/policemen) missed fireman/policeman;
+            # only bare men/women were in the irregular map.
+            # Emit the -man candidate and keep the original;
+            # for non-plural -men words (specimen) the
+            # candidate is a non-word (speciman) that cannot
+            # false-hit a real singular.
+            tokens.add(tok[:-2] + "an")
+        elif len(tok) > 4 and tok.endswith("ves"):
+            # Probe 2027-01-02 05:48: -ves plurals (lives/
+            # knives/wolves/leaves/shelves/halves) folded to
+            # live/knive/wolve/leave/shelve/halve and missed
+            # life/knife/wolf/leaf/shelf/half. Emit both -fe
+            # and -f candidates (the wrong one is a non-word
+            # for each real pair) and keep the -ve stem, so
+            # regular -ves verbs (gives->give) still hit.
+            tokens.add(tok[:-3] + "fe")
+            tokens.add(tok[:-3] + "f")
+            tok = tok[:-1]
+        elif len(tok) > 4 and tok.endswith("oes"):
+            # Probe 2027-01-02 05:51: -oes plurals (potatoes/
+            # heroes/echoes/tomatoes) folded to potatoe/heroe/
+            # echoe/tomatoe and missed potato/hero/echo/tomato.
+            # Emit the -o candidate and keep the -oe stem, so
+            # regular -oes words (shoes->shoe) still hit; the
+            # wrong candidate (sho) is a non-word.
+            tokens.add(tok[:-2])
+            tok = tok[:-1]
+        elif len(tok) > 5 and tok.endswith("ices"):
+            # Probe 2027-01-02 06:03: -ices plurals (indices/
+            # matrices/vertices/appendices) folded to indice/
+            # matrice/vertice/appendice and missed index/
+            # matrix/vertex/appendix. Emit both -ex and -ix
+            # candidates (the wrong one is a non-word for each
+            # real pair) and keep the -ice stem, so regular
+            # -ices words (prices->price) still hit.
+            tokens.add(tok[:-4] + "ex")
+            tokens.add(tok[:-4] + "ix")
+            tok = tok[:-1]
+        elif tok in ("news", "series", "species"):
+            pass
+        elif len(tok) > 4 and tok.endswith("ies"):
+            # Probe 2027-01-02 06:06: -ies is ambiguous --
+            # policies = policy+ies but movies/cookies =
+            # movie/cookie+s, which folded to movy/cooky and
+            # missed their singulars. Emit the -ie candidate
+            # too; for -y stems it is a non-word (policie)
+            # that cannot false-hit a real singular.
+            tokens.add(tok[:-1])
             tok = tok[:-3] + "y"
         elif len(tok) > 3 and tok.endswith(("ses", "xes", "zes",
                                             "ches", "shes")):
-            tok = tok[:-2]
+            tokens.add(tok[:-2])
+            # Probe 2027-01-02 05:25: -sis/-ses irregular
+            # plurals (analyses/crises/theses) missed their
+            # singulars (analysis/crisis/thesis, which stay
+            # unfolded via the -is guard below). Emit the -is
+            # candidate too; for regular -ses words it is a
+            # non-word (casis/aliasis) that cannot false-hit.
+            if tok.endswith("ses"):
+                tokens.add(tok[:-2] + "is")
+            tok = tok[:-1]
         elif len(tok) > 3 and tok.endswith("s") \
-                and not tok.endswith(("ss", "us", "is")):
+                and not tok.endswith(("ss", "us", "is", "as")):
             tok = tok[:-1]
         tokens.add(tok)
     return tokens
@@ -315,6 +395,16 @@ class ModelBackedAgent:
         self.body = body
 
     def run(self, store: MemoryStore, question: str) -> Decision:
+        # Validate the locally-known fields BEFORE propose(): the
+        # store gate below runs after the body, so a blank agent
+        # or question spent a (possibly paid, external) model
+        # call -- shared memories included in the prompt -- on a
+        # decision that could never be recorded (probe). The
+        # question is checked in its recorded (_fit) form so a
+        # >10k question still truncates instead of refusing.
+        _require_str(self.name, "decision agent", identity=True)
+        _require_str(_fit(question) if type(question) is str
+                     else question, "decision question")
         shared = store.shared_memories()
         context = {
             "agent": self.name,

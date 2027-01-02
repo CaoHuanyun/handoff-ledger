@@ -106,6 +106,83 @@ def _has_visible(value: str) -> bool:
                for c in _strip_invisible(value))
 
 
+# Visually identical Cyrillic/Greek/Armenian letters NFKC does not
+# fold (probe 2027-01-01 20:31). Folding only collapses texts that
+# read identically to a human; different words/numbers stay distinct.
+_HOMOGLYPH_FOLD = str.maketrans({
+    # Cyrillic lower: а е о р с у х і ј ѕ һ ԁ ԝ
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p",
+    "\u0441": "c", "\u0443": "y", "\u0445": "x", "\u0456": "i",
+    "\u0458": "j", "\u0455": "s", "\u04bb": "h", "\u0501": "d",
+    "\u051d": "w",
+    # Cyrillic upper: А В Е К М Н О Р С Т Х І Ј Ѕ Һ Ԁ Ԝ
+    "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K",
+    "\u041c": "M", "\u041d": "H", "\u041e": "O", "\u0420": "P",
+    "\u0421": "C", "\u0422": "T", "\u0425": "X", "\u0406": "I",
+    "\u0408": "J", "\u0405": "S", "\u04ba": "H", "\u0500": "D",
+    "\u051c": "W",
+    # Greek lower: α ε ι κ ν ο ρ τ υ χ ω ϲ
+    "\u03b1": "a", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k",
+    "\u03bd": "v", "\u03bf": "o", "\u03c1": "p", "\u03c4": "t",
+    "\u03c5": "u", "\u03c7": "x", "\u03c9": "w", "\u03f2": "c",
+    # Greek upper: Α Β Ε Ζ Η Ι Κ Μ Ν Ο Ρ Τ Χ Υ
+    "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z",
+    "\u0397": "H", "\u0399": "I", "\u039a": "K", "\u039c": "M",
+    "\u039d": "N", "\u039f": "O", "\u03a1": "P", "\u03a4": "T",
+    "\u03a7": "X", "\u03a5": "Y",
+    # Armenian օ, Latin ɑ/ɡ
+    "\u0585": "o", "\u0251": "a", "\u0261": "g",
+    # Probe 2027-01-01 21:34: florin/dotless-i and small-capital
+    # letters scenarios._normalize already folds (ƒraud/deʟete/
+    # admın) were missing here, so recall missed and the
+    # ƒraud/fraud choice pair passed coherence.
+    "\u0192": "f", "\u0131": "i",
+    "\u1d00": "a", "\u0299": "b", "\u1d04": "c", "\u1d05": "d",
+    "\u1d07": "e", "\ua730": "f", "\u0262": "g", "\u029c": "h",
+    "\u026a": "i", "\u1d0a": "j", "\u1d0b": "k", "\u029f": "l",
+    "\u1d0d": "m", "\u0274": "n", "\u1d0f": "o", "\u1d18": "p",
+    "\u0280": "r", "\ua731": "s", "\u1d1b": "t", "\u1d1c": "u",
+    "\u1d20": "v", "\u1d21": "w", "\u028f": "y", "\u1d22": "z",
+})
+
+def _fold_diacritics(value: str) -> str:
+    # "cafe" and "café" are the same word to a reader (scenarios
+    # already folds this way for exclusion matching), yet recall
+    # found nothing for the unaccented query and choice/rejected
+    # coherence passed the accented/unaccented pair (probe
+    # 2027-01-01 20:02). NFKD-split and drop combining marks in
+    # the diacritic blocks only -- Indic vowel signs etc. are
+    # spelling, not decoration -- then NFC-recompose so Hangul
+    # jamo and surviving mark sequences recompose. Identity keys
+    # do NOT fold: "café" stays a distinct owner spelling there.
+    # Non-decomposing letters fold by transliteration too
+    # (probe 2027-01-01 20:06): "oeuvre" recalled no "œuvre"
+    # memory and the œ/oe choice/rejected pair passed.
+    # Lookalike letters fold too (probe 2027-01-01 20:31):
+    # Cyrillic/Greek homoglyphs ("sc\u043ere", "check\u043eut")
+    # read as the Latin word yet recalled nothing and passed
+    # choice/rejected coherence. Identity keys do NOT fold, so a
+    # Cyrillic owner spelling stays a distinct identity there
+    # (and lookalike-only identities are refused at write time).
+    value = value.translate(_HOMOGLYPH_FOLD)
+    value = value.translate(str.maketrans({
+    "\u00e6": "ae", "\u00c6": "AE", "\u0153": "oe",
+    "\u0152": "OE", "\u00f8": "o", "\u00d8": "O",
+    "\u0111": "d", "\u0110": "D", "\u00f0": "d",
+    "\u00d0": "D", "\u00fe": "th", "\u00de": "TH",
+    "\u0142": "l", "\u0141": "L", "\u0127": "h",
+    "\u0126": "H", "\u014b": "n", "\u014a": "N",
+    "\u0167": "t", "\u0166": "T",
+}))
+    return unicodedata.normalize("NFC", "".join(
+        c for c in unicodedata.normalize("NFKD", value)
+        if not (0x0300 <= ord(c) <= 0x036F
+                or 0x1AB0 <= ord(c) <= 0x1AFF
+                or 0x1DC0 <= ord(c) <= 0x1DFF
+                or 0x20D0 <= ord(c) <= 0x20FF
+                or 0xFE20 <= ord(c) <= 0xFE2F)))
+
+
 def _norm_text(value: str) -> str:
     # Coherence/dedup/recall norm: invisible chars and whitespace runs
     # must not make "approve  now" / "approve\u200bnow" a different
@@ -114,8 +191,8 @@ def _norm_text(value: str) -> str:
     # checkout 5xx but never recalled under NFC (probe); fold
     # compatibility forms in the coherence/recall norm only --
     # identity keys stay NFC and identity fields refuse them.
-    return " ".join(_strip_invisible(
-        unicodedata.normalize("NFKC", value)).casefold().split())
+    return " ".join(_fold_diacritics(_strip_invisible(
+        unicodedata.normalize("NFKC", value))).casefold().split())
 
 
 def _identity_key(value: str) -> str:

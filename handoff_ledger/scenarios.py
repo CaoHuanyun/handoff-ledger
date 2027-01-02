@@ -14,11 +14,14 @@ Both numbers are recomputed on every run; nothing is hard-coded.
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 import unicodedata
+import urllib.parse
 
-from .memory_store import LocalMemoryStore
+from .memory_store import (LocalMemoryStore, _norm_text,
+                           _strip_invisible)
 from .models import Decision, KnowledgeDoc, MemoryItem
 
 POLICY = [
@@ -34,8 +37,13 @@ POLICY = [
 def _all_terms(surface: str, terms: list[str]) -> bool:
     # OR-ranked recall: a doc/precedent mentioning only "refund" must
     # not approve a duplicate-charge refund as policy/precedent.
-    low = unicodedata.normalize("NFC", surface).casefold()
-    return all(re.search(r"(?<![a-z0-9])" + re.escape(t.casefold())
+    # Same norm as store recall (_norm_text: NFKC + invisible-strip +
+    # whitespace collapse), not NFC/casefold-only: fullwidth or
+    # zero-width-split policy text was recalled by the store, then
+    # filtered out here, so the precedent read as absent (probe
+    # 2027-01-01). Whole-word boundaries below are unchanged.
+    low = _norm_text(surface)
+    return all(re.search(r"(?<![a-z0-9])" + re.escape(_norm_text(t))
                          + r"(?![a-z0-9])", low) for t in terms)
 
 
@@ -325,7 +333,33 @@ def _term_present(low: str, syn: str) -> bool:
     'not in any way permanent' / 'without any trace of fraud' /
     "doesn't involve fraud" / 'non-permanent' / 'fraud-free' state
     scope, while a bare term after a clause break still counts)."""
-    for m in re.finditer(r"(?<![a-z0-9])" + re.escape(syn)
+    # A unicode space (NBSP/figure/ideographic) copied inside a
+    # word NFKC-folds to a plain space and split the exclusion
+    # ("perm\u00a0anent" -> "perm anent"), slipping past the bare
+    # match (probe 2027-01-01 23:01). Allow exactly one such
+    # split in an alpha term; negation/suffix handling below
+    # then applies unchanged ("not perm anent" states scope).
+    # A hyphen split from line-break hyphenation copied out of a
+    # ticket/PDF ("perma-nent", "ad-min") likewise reads as the
+    # bare exclusion and slipped past (probe 2027-01-02 00:05);
+    # allow exactly one hyphen split at the same positions.
+    # The same copy keeping the break as hyphen+space
+    # ("perma- nent") or a double space ("perm  anent") slipped
+    # past both (probe 2027-01-02 00:51); allow those two
+    # separators too, negation handling unchanged.
+    # Identifier/path copies split the same way with underscore,
+    # dot or slash ("perm_anent", "ad.min", "charge/back") and
+    # slipped past all of the above (probe 2027-01-02 01:09);
+    # allow those three separators too, negation unchanged.
+    if syn.isalpha() and len(syn) >= 4:
+        variants = [re.escape(syn)] + [
+            re.escape(syn[:i]) + sep + re.escape(syn[i:])
+            for sep in (" ", "-", "- ", "  ", "_", ".", "/")
+            for i in range(2, len(syn) - 1)]
+        pattern = "(?:" + "|".join(variants) + ")"
+    else:
+        pattern = re.escape(syn)
+    for m in re.finditer(r"(?<![a-z0-9])" + pattern
                          + r"(?![a-z0-9])", low):
         # Suffix negation: "fraud-free" / "fraud free" / "write-free".
         for suffix in ("-free", " free"):
@@ -337,16 +371,163 @@ def _term_present(low: str, syn: str) -> bool:
             suffix = None
         if suffix:
             continue
-        # Postposed negation: "fraud: none" / "permanent: no".
-        if re.match(r"\s*[:\-]\s*(?:none|no|never)(?![a-z0-9])",
+        # Postposed negation: "fraud: none" / "permanent: no" /
+        # "fraud: n/a" (probe 2027-01-02 02:52). The label-value
+        # form from a form/log line is the same statement
+        # (probe 2027-01-02 06:15): "fraud = none" / "fraud |
+        # none" / "fraud / none" separators and nil/zero/negative
+        # values state scope; "= present" / ": positive" assert.
+        # Boolean label values are the same statement (probe
+        # 2027-01-02 06:24): "fraud: false" / "fraud=false" /
+        # "fraud: 0" / "fraud: off" state scope; true/1/on
+        # assert.
+        if re.match(r"\s*[:\-=|/]\s*"
+                    r"(?:none|no|never|n/a|nil|zero|negative|false|0|off)"
+                    r"(?![a-z0-9])",
                     low[m.end():]):
             continue
         # Postposed ruling-out: "fraud ruled out" / "fraud is ruled
         # out" / "fraud has been ruled out" / "fraud is absent" /
-        # "permanent access excluded" state scope.
-        if re.match(r"\s+(?:access\s+)?"
-                    r"(?:is\s+|was\s+|has\s+been\s+|have\s+been\s+)?"
-                    r"(?:ruled\s+out|excluded|absent)(?![a-z0-9])",
+        # "permanent access excluded" state scope. The colon label
+        # form ("fraud: absent/excluded/ruled out") is the same
+        # statement (probe 2027-01-02 02:56); the =/|// label
+        # separators are too (probe 2027-01-02 06:27, residual
+        # from the label-value fixes): "fraud = absent" /
+        # "fraud | excluded" / "fraud / ruled out" state scope,
+        # "= present" / "| confirmed" assert. Hyphen/underscore/
+        # slash/dot/camelCase ruling-out compounds ("fraud
+        # ruled-out/ruled_out/ruledOut", bracketed forms too)
+        # join it (probe 2027-01-02 15:31, residual from the
+        # dropped_from_scope separator fix); "not/never
+        # ruled-out" and "ruled in" keep asserting.
+        # Plural/perfect auxiliaries too (probe 2027-01-02
+        # 15:48): "are/were excluded", "had been ruled out".
+        if re.match(r"(?:\s*[:\-=|/]\s*|\s+(?:access\s+)?"
+                    r"(?:is\s+|are\s+|was\s+|were\s+|"
+                    r"(?:has|have|had)\s+been\s+)?)"
+                    r"(?:ruled[-_\s./]*out|excluded|absent)(?![a-z0-9])",
+                    low[m.end():]):
+            continue
+        # Label separators =/|// are the same statement again
+        # (probe 2027-01-02 06:33, residual from the 06:27
+        # ruling-out fix): "fraud = out of scope" / "fraud |
+        # out of scope" / "fraud / beyond scope" state scope,
+        # "= in scope" / "| within scope" assert.
+        # "Out of scope" and parenthetical negation are the same
+        # scope statement (probe 2027-01-02 03:02): "fraud out
+        # of scope" / "fraud is out of scope" / "fraud (not
+        # present)" / "fraud (absent)"; "(present)" and "(not
+        # only present)" keep asserting ("only" breaks it).
+        if re.match(r"(?:\s*[:\-=|/]\s*|\s+(?:access\s+)?"
+                    r"(?:is\s+|are\s+|was\s+|were\s+|"
+                    r"(?:has|have|had)\s+been\s+)?)"
+                    r"(?:out[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*(?:of[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*)?(?:the[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*)?scope|(?:(?:falls|fell|lies|sits|remains|stays)\s+)?outside(?:[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*of)?[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*(?:the[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*)?scope|beyond(?:[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*(?:of|the))?[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*(?:the[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*)?scope|not[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*(?:in|within)[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*(?:the[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*)?scope|(?:is|are|was|were)n'?t[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*(?:in|within)[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*(?:the[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*)?scope|(?:never|no\s+longer)\s+(?:in|within|part\s+of|covered\s+by|included\s+in)\s+(?:the\s+)?scope|(?:not|(?:is|are|was|were)n'?t)\s+(?:part\s+of|covered\s+by|included\s+in)\s+(?:the\s+)?scope|(?:(?:omitted|dropped|removed|struck)[-_\s./]*from|(?:left|kept|taken|carved)[-_\s./]*out[-_\s./]*of)[-_\s./]*(?:the[-_\s./]*)?scope|scoped[-_\s./]*out)"
+                    r"(?![a-z0-9])",
+                    low[m.end():]):
+            continue
+        # Bare label values inside brackets are the same
+        # statement (probe 2027-01-02 06:50): "fraud (no)" /
+        # "fraud [false]" state scope; "(yes)"/"[true]" assert.
+        # Square/curly/angle brackets are the same
+        # parenthetical (probes 2027-01-02 03:08/04:34):
+        # "fraud [not present]" / "fraud <not present>".
+        # Hyphenated "out-of-scope" and "beyond scope" join
+        # the scope branch above (probe 2027-01-02 04:34);
+        # "outside-of-scope" / "beyond the scope" / "out of
+        # the scope" join it too (probe 2027-01-02 04:40);
+        # "beyond-the-scope" / "outside the scope" /
+        # "out-of-the-scope" likewise (probe 2027-01-02 04:46);
+        # "outside-of-the-scope" / "beyond-of-scope" / "out the
+        # scope" likewise (probe 2027-01-02 04:52).
+        # Bracketed out-of-scope is the same statement again
+        # (probe 2027-01-02 07:03, residual from the bracket
+        # and out-of-scope branches): "fraud (out of scope)" /
+        # "fraud [out-of-scope]" / "permanent {beyond scope}";
+        # "(in scope)" / "[within scope]" keep asserting.
+        # "Not in/within scope" joins both branches (probe
+        # 2027-01-02 08:00): "fraud (not in scope)" / "fraud:
+        # not in scope" / "fraud is not in scope" state scope;
+        # "is in scope" / ": within scope" keep asserting.
+        # Contracted copula joins both branches too (probe
+        # 2027-01-02 08:13): "fraud isn't in scope" / "fraud
+        # (isn't in scope)" / "fraud: wasn't within scope"
+        # state scope; "isn't only in scope" / "isn't out of
+        # scope" keep asserting. Hyphenated compounds join
+        # both branches too (probe 2027-01-02 09:45):
+        # "fraud isn't in-scope" / "fraud (not-in-scope)" /
+        # "fraud: not-in-scope" state scope; "is in-scope"
+        # and "isn't only in-scope" keep asserting. Underscore
+        # compounds join both branches too (probe 2027-01-02
+        # 09:57): "fraud isn't in_scope" / "fraud (not_in_scope)"
+        # / "fraud out_of_scope" state scope; "is in_scope" and
+        # "isn't only in_scope" keep asserting.
+        # CamelCase identifier copies normalize to concatenated
+        # compounds (probe 2027-01-02 11:25, residual from the
+        # underscore fix): "outOfScope" / "notInScope" /
+        # "isn't inScope" state scope, so scope-compound
+        # separators above allow zero width; bare "inScope",
+        # "isn't only inScope" and "isn't outOfScope" assert.
+        # Dot/slash path copies join both branches too (probe
+        # 2027-01-02 11:45): "fraud out.of.scope" /
+        # "fraud (out/of/scope)" state scope, so scope-compound
+        # separators also allow "." and "/"; "in.scope" and
+        # "isn't out.of.scope" keep asserting. Colon/backslash/
+        # pipe config-and-path copies join both branches too
+        # (probe 2027-01-02 12:17): "fraud out:of:scope" /
+        # "fraud (out\of\scope)" / "fraud not|in|scope" state
+        # scope, so separators also allow ":", "\" and "|";
+        # "in:scope" and "isn't out:of:scope" keep asserting.
+        # Star/hash/at/ampersand markdown-and-mention copies
+        # join both branches too (probe 2027-01-02 12:33):
+        # "fraud out*of*scope" / "fraud not@in@scope" state
+        # scope, so separators also allow "*", "#", "@" and
+        # "&"; "in*scope" and "isn't out*of*scope" assert.
+        # Dollar/percent/caret shell-and-template copies
+        # join both branches too (probe 2027-01-02 12:52):
+        # "fraud out$of$scope" / "fraud not^in^scope" state
+        # scope, so separators also allow "$", "%" and "^";
+        # "in$scope" and "isn't out$of$scope" assert.
+        # Bracket-separated copies join both branches too
+        # (probe 2027-01-02 13:07, residual from the
+        # equals/bang/question/quote/backtick/angle fix):
+        # "fraud out(of)scope" / "fraud not[in]scope" state
+        # scope, so separators also allow "(", ")", "[",
+        # "]", "{" and "}"; "in(scope)" and
+        # "isn't out(of)scope" assert.
+        # Negated-inclusion phrasings join both branches too
+        # (probe 2027-01-02 13:15): "never/no longer in
+        # scope", "not part of (the) scope" and "not covered
+        # by scope" state scope; "never/no longer out of
+        # scope", "part of scope", "covered by scope" and
+        # "not only part of scope" assert ("only" breaks the
+        # not+part adjacency).
+        # Falls-outside / bracketed excluded-from-scope /
+        # scope-excludes phrasings join too (probe 2027-01-02
+        # 13:34): "falls/fell/lies/remains outside (the)
+        # scope", "(excluded from scope)", "scope excludes
+        # fraud" state scope; "never falls outside scope",
+        # "scope includes fraud" and "(not excluded from
+        # scope)" assert.
+        # Round 2 (probe 2027-01-02 13:23): "not/n't/never/
+        # no longer included in scope" and "never/no longer
+        # part of / covered by scope" likewise; "included in
+        # scope", "not only included in scope" and "never
+        # excluded from scope" assert.
+        if re.match(r"\s*[\(\[\{<]\s*(?:(?:not|never)\s+"
+                    r"(?:requested|needed|required|involved|"
+                    r"granted|sought|wanted|present|allowed|"
+                    r"authorized|permitted|detected|found|"
+                    r"observed|applicable|confirmed)"
+                    r"|ruled[-_\s./]*out|excluded[-_\s./]*from[-_\s./]*(?:the[-_\s./]*)?scope|excluded|absent|none|n/a"
+                    r"|no|never|false|0|off|nil|zero|negative"
+                    r"|out[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*(?:of[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*)?(?:the[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*)?scope"
+                    r"|(?:(?:falls|fell|lies|sits|remains|stays)\s+)?outside(?:[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*of)?[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*(?:the[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*)?scope"
+                    r"|beyond(?:[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*(?:of|the))?[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*(?:the[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*)?scope"
+                    r"|not[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*(?:in|within)[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*"
+                    r"(?:the[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*)?scope"
+                    r"|(?:is|are|was|were)n'?t[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*"
+                    r"(?:in|within)[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*(?:the[-_\s./:\\|+~,;*#@&$%^=!?'`\x22<>()\[\]{}]*)?scope|(?:never|no\s+longer)\s+(?:in|within|part\s+of|covered\s+by|included\s+in)\s+(?:the\s+)?scope|(?:not|(?:is|are|was|were)n'?t)\s+(?:part\s+of|covered\s+by|included\s+in)\s+(?:the\s+)?scope|(?:(?:omitted|dropped|removed|struck)[-_\s./]*from|(?:left|kept|taken|carved)[-_\s./]*out[-_\s./]*of)[-_\s./]*(?:the[-_\s./]*)?scope|scoped[-_\s./]*out)"
+                    r"\s*[\)\]\}>]",
                     low[m.end():]):
             continue
         # Postposed negation: "permanent access is not requested" /
@@ -354,11 +535,42 @@ def _term_present(low: str, syn: str) -> bool:
         # scope (probe 2026-12-24 round 6: all abstained -- FN).
         # The verb list keeps "permanent, not temporary" asserting,
         # and "is not only requested" asserting too ("only" breaks
-        # the not+verb adjacency).
-        if re.match(r"\s*(?:access\s+)?[:\-]?\s*"
-                    r"(?:is\s+|was\s+)?(?:not|never)\s+"
+        # the not+verb adjacency). Present/allowed/authorized/
+        # detected are the same scope statement (probe 2027-01-02
+        # 02:46: "fraud is not present" / "permanent access is not
+        # allowed" still abstained -- FN). Perfect and contracted
+        # forms are the same statement again (probe 2027-01-02
+        # 02:52: "fraud has not been detected", "fraud isn't
+        # present", "fraud is not applicable" still abstained);
+        # "not been only granted" / "isn't only present" keep
+        # asserting ("only" breaks the adjacency).
+        # "No longer" and future "will not be" are the same scope
+        # statement again (probe 2027-01-02 02:56: "fraud is no
+        # longer present", "permanent access will not be
+        # granted" still abstained); "no longer only present" /
+        # "will not only be granted" keep asserting ("only"
+        # breaks the adjacency).
+        # Label separators =/|// before the negation are the same
+        # statement again (probe 2027-01-02 06:43, residual from
+        # the 06:33 out-of-scope separator fix): "fraud = not
+        # present" / "fraud | not detected" state scope;
+        # "= present" and "| only not present" keep asserting
+        # ("only" breaks the not+verb adjacency).
+        if re.match(r"(?:\s*[:\-=|/]\s*"
+                    r"|\s*(?:access\s+)?[:\-]?\s*)"
+                    r"(?:(?:is|was|are|were|has|have|had)\s+"
+                    r"(?:not|never)\s+(?:been\s+)?"
+                    r"|(?:is|are|was|were|has|have|had)n'?t\s+"
+                    r"(?:been\s+)?"
+                    r"|(?:is|are|was|were)\s+no\s+longer\s+"
+                    r"|no\s+longer\s+"
+                    r"|(?:will|shall)\s+not\s+be\s+"
+                    r"|(?:cannot|can'?t|won'?t)\s+be\s+"
+                    r"|(?:not|never)\s+)"
                     r"(?:requested|needed|required|involved|granted|"
-                    r"sought|wanted)(?![a-z0-9])",
+                    r"sought|wanted|present|allowed|authorized|"
+                    r"permitted|detected|found|observed|applicable|"
+                    r"confirmed)(?![a-z0-9])",
                     low[m.end():]):
             continue
         before = low[max(0, m.start() - 80):m.start()]
@@ -406,6 +618,47 @@ def _term_present(low: str, syn: str) -> bool:
             if run % 2 == 1:
                 continue
             return True
+        # Preposed "scope excludes <term>" / "the scope
+        # excludes <term>" states scope (probe 2027-01-02
+        # 13:34); "scope includes <term>" asserts. Omitted /
+        # left-out / kept-out forms are the same statement
+        # (probe 2027-01-02 13:47): "fraud omitted from
+        # scope", "fraud (kept out of scope)", "scope omits /
+        # leaves out <term>" state scope; "not omitted from
+        # scope" and "never left out of scope" assert (the
+        # negator breaks the adjacency above). Dropped/
+        # removed/struck-from, taken/carved-out and scoped-out
+        # forms are the same statement (probe 2027-01-02
+        # 13:59): "fraud dropped from scope", "fraud (scoped
+        # out)", "scope drops/removes/takes out/carves out
+        # <term>" state scope; "not dropped from scope" and
+        # "never removed from scope" assert. Hyphenated
+        # compounds join both scope branches too (probe
+        # 2027-01-02 14:10): "fraud dropped-from-scope" /
+        # "fraud [scoped-out]" / "fraud kept-out of scope"
+        # state scope, so the verb-phrase separators above
+        # allow "-"; "not dropped-from-scope" and "never
+        # removed-from-scope" keep asserting. Underscore/
+        # slash/dot identifier-and-path compounds and
+        # camelCase copies join both branches too (probe
+        # 2027-01-02 14:17, residual from the hyphen fix):
+        # "fraud dropped_from_scope" / "fraud [scoped_out]"
+        # / "fraud droppedFromScope" state scope, so the
+        # verb-phrase separators above allow "_", "/" and
+        # "." and zero width; "not dropped_from_scope" and
+        # "never scoped_out" keep asserting.
+        if before.rstrip().endswith(
+                ("scope excludes", "the scope excludes",
+                 "scope omits", "the scope omits",
+                 "scope leaves out", "the scope leaves out",
+                 "scope left out", "the scope left out",
+                 "scope keeps out", "the scope keeps out",
+                 "scope kept out", "the scope kept out",
+                 "scope drops", "the scope drops",
+                 "scope removes", "the scope removes",
+                 "scope takes out", "the scope takes out",
+                 "scope carves out", "the scope carves out")):
+            continue
         # "absence of <term>" negates (adjacent only); likewise
         # "far from" / "devoid of" (probe 2026-12-24 round 5).
         if window[-2:] in (["absence", "of"], ["far", "from"],
@@ -423,12 +676,126 @@ def _term_present(low: str, syn: str) -> bool:
     return False
 
 
+# Cyrillic/Greek lookalikes of Latin letters (post-casefold forms).
+# Identity fields refuse mixed-script spoofs outright; ticket text
+# cannot be refused, so the classifier folds them instead:
+# "perm\u0430nent" (Cyrillic а) renders as the bare exclusion and
+# must still block the precedent (probe 2027-01-01).
+_CONFUSABLES = str.maketrans({
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p",
+    "\u0441": "c", "\u0443": "y", "\u0445": "x", "\u0455": "s",
+    "\u0456": "i", "\u0458": "j", "\u04bb": "h", "\u0501": "d",
+    "\u03b1": "a", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k",
+    "\u03bd": "v", "\u03bf": "o", "\u03c1": "p", "\u03c4": "t",
+    "\u03c5": "u", "\u03c7": "x",
+    # Non-decomposing stroke/dotless Latin letters survive NFKD:
+    # "admın" / "frauđ" / "permanenŧ" / "dełete" read as the bare
+    # exclusion and must still block (probe 2027-01-01).
+    "\u0131": "i", "\u0111": "d", "\u0167": "t", "\u0142": "l",
+    "\u00f8": "o", "\u0127": "h",
+    # IPA/small-cap Latin lookalikes survive NFKC/NFKD:
+    # "permɑnent" / "admiŋ" / "ƒraud" / "loɡin" / "deʟete" /
+    # "wriᴛe" / "stᴏlen" read as the bare exclusion and must
+    # still block (probe 2027-01-01).
+    "\u0251": "a", "\u014b": "n", "\u0192": "f", "\u0261": "g",
+    "\u1d00": "a", "\u0299": "b", "\u1d04": "c", "\u1d05": "d",
+    "\u1d07": "e", "\ua730": "f", "\u0262": "g", "\u029c": "h",
+    "\u026a": "i", "\u1d0a": "j", "\u1d0b": "k", "\u029f": "l",
+    "\u1d0d": "m", "\u0274": "n", "\u1d0f": "o", "\u1d18": "p",
+    "\u0280": "r", "\ua731": "s", "\u1d1b": "t", "\u1d1c": "u",
+    "\u1d20": "v", "\u1d21": "w", "\u028f": "y", "\u1d22": "z",
+    # Remaining Cyrillic/Armenian/Coptic/IPA lookalikes survive
+    # NFKC/NFKD: "permanenт" / "adмin" / "chargeвack" /
+    # "refuпd" / "frաud" / "permanenտ" / "deⲧete" / "wriʇe" /
+    # "ɐdmin" / "dɛlete" / "admɨn" read as the bare exclusion
+    # and must still block (probe 2027-01-01 19:38).
+    "\u0442": "t", "\u043c": "m", "\u0432": "b", "\u043f": "n",
+    "\u043a": "k", "\u0561": "a", "\u057f": "t", "\u2ca7": "t",
+    "\u2c97": "l", "\u0287": "t", "\u0250": "a", "\u025b": "e",
+    "\u0268": "i", "\u0275": "o", "\u0289": "u",
+    # Cherokee/Lisu/Armenian/Coptic/IPA lookalikes survive
+    # NFKC/NFKD: "permᎪnent" / "ꓮdmin" / "stօlen" / "lⲟgin" /
+    # "dǝlete" / "stɔlen" read as the bare exclusion and must
+    # still block (probe 2027-01-01 22:44).
+    "\u13aa": "a", "\ua4ee": "a", "\u0585": "o", "\u2c9f": "o",
+    "\u01dd": "e", "\u0254": "o",
+    # Remaining IPA lookalikes survive NFKC/NFKD: schwa/reversed
+    # e, flap/long-leg r and iota read as e/e/r/r/i --
+    # "p\u0259rmanent" / "d\u0258lete" / "\u027eefund" /
+    # "f\u027caud" / "adm\u0269n" must still block
+    # (probe 2027-01-01 23:47).
+    "\u0259": "e", "\u0258": "e", "\u027e": "r",
+    "\u027c": "r", "\u0269": "i",
+    # Hook/retroflex IPA lookalikes survive NFKC/NFKD:
+    # "\u0256elete" / "duplica\u0288e" / "\u0282tolen" /
+    # "de\u026dete" / "ad\u0271in" / "perma\u0272ent" /
+    # "stole\u0273" / "lo\u0263in" read as the bare
+    # exclusion and must still block (probe 2027-01-02).
+    "\u0256": "d", "\u0288": "t", "\u0282": "s",
+    "\u026d": "l", "\u0271": "m", "\u0272": "n",
+    "\u0273": "n", "\u0263": "g",
+})
+
+
 def _normalize(text: str) -> str:
     # Dash variants (en/em dash, minus), curly apostrophes and
     # fullwidth forms (NFKC: "ｒｅａｄ-only") from real tickets must
     # not flip a verdict: "read–only" is the same scope as
-    # "read-only", "don’t" negates like "don't".
-    low = unicodedata.normalize("NFKC", text).casefold()
+    # "read-only", "don’t" negates like "don't". Invisible chars
+    # go too (same strip as store recall): "perm\u200banent" reads
+    # as the bare exclusion and must still block the precedent,
+    # not slip past _term_present (probe 2027-01-01).
+    # Encoding-layer copies render as the bare exclusion but
+    # slipped past _term_present: HTML entities ("perm&#97;nent",
+    # double-encoded "fr&amp;#97;ud"), percent-encoding
+    # ("perm%61nent") and literal backslash escapes
+    # (r"perm\u0061nent") -- probe 2027-01-01 22:47. Decode to a
+    # bounded fixed point first (unquote only, not unquote_plus:
+    # "+" is literal; invalid escapes/surrogates stay literal),
+    # so a negated encoded form still states scope afterwards.
+    def _decode_escapes(s: str) -> str:
+        def repl(m):
+            cp = int(next(g for g in m.groups() if g is not None), 16)
+            if cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF:
+                return m.group(0)
+            return chr(cp)
+        return re.sub(
+            r"\\(?:u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{4})"
+            r"|U([0-9a-fA-F]{8})|x([0-9a-fA-F]{2}))", repl, s)
+
+    # Quoted-printable copies from a mail body ("perm=61nent",
+    # "fr=61ud", "=70ermanent") render as the bare exclusion
+    # but slipped past the decoders above (probe 2027-01-02).
+    # Decode =XX byte runs (UTF-8) and soft line breaks in the
+    # same fixed-point loop; a run that is not valid UTF-8 and
+    # a bare "=" stay literal, so "score = 90" is unchanged and
+    # a negated encoded form still states scope afterwards.
+    def _decode_qp(s: str) -> str:
+        s = re.sub(r"=\r?\n", "", s)
+
+        def repl(m):
+            try:
+                return bytes.fromhex(
+                    m.group(0).replace("=", "")).decode("utf-8")
+            except UnicodeDecodeError:
+                return m.group(0)
+        return re.sub(r"(?:=[0-9A-Fa-f]{2})+", repl, s)
+
+    for _ in range(8):
+        decoded = _decode_escapes(
+            urllib.parse.unquote(html.unescape(_decode_qp(text))))
+        if decoded == text:
+            break
+        text = decoded
+    low = _strip_invisible(
+        unicodedata.normalize("NFKC", text)).casefold()
+    low = low.translate(_CONFUSABLES)
+    # Fold Latin diacritics (precomposed or combining): "permánent"
+    # / "fràud" read as the bare exclusion and must still block
+    # the precedent, not slip past _term_present (probe
+    # 2027-01-01). NFKD splits base+mark; drop the marks.
+    low = "".join(c for c in unicodedata.normalize("NFKD", low)
+                  if not unicodedata.combining(c))
     low = low.replace("’", "'").replace("‘", "'")
     return re.sub(r"[‐-―−]", "-", low)
 

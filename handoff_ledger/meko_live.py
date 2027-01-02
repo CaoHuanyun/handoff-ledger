@@ -16,6 +16,7 @@ loudly on shape drift.
 from __future__ import annotations
 
 import base64
+import hashlib
 import ipaddress
 import json
 import os
@@ -25,6 +26,7 @@ import urllib.parse
 import urllib.request
 
 from .meko_adapter import TransportError
+from .memory_store import _norm_text
 
 # Env override allows the open-source local server (127.0.0.1:7777)
 # as an equivalent-verification path. The Meko Cloud datapack was
@@ -211,8 +213,13 @@ class MekoLiveClient:
             load_api_key() if api_key is None else api_key)
         self._opener = opener or urllib.request.urlopen
         self._rpc_id = 0
+        # Wire-call counter: a read-only probe approved for <=3 wire
+        # calls must be able to prove it stayed inside the budget
+        # (2026-12-25 probe approval), not just claim it.
+        self.wire_calls = 0
 
     def _request(self, url, body=None, method=None):
+        self.wire_calls += 1
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(
             url, data=data, method=method or ("POST" if data else "GET"),
@@ -348,13 +355,18 @@ class MekoLiveClient:
                 f"{type(out).__name__}")
         return out
 
-    # MCP tools/call
-    def call_tool(self, name, arguments):
+    # MCP JSON-RPC (tools/list probe + tools/call)
+    def _rpc(self, method, params, label):
+        """One JSON-RPC round trip; returns the result object.
+
+        Shared by tools/list and tools/call so the read-only probe
+        gets the same response-id / error / shape refusals as a
+        real tool call (2026-12-25 transport probe prep)."""
         self._rpc_id += 1
         rpc_id = self._rpc_id
         body = self._request(MCP_URL, {
-            "jsonrpc": "2.0", "id": rpc_id, "method": "tools/call",
-            "params": {"name": name, "arguments": arguments}})
+            "jsonrpc": "2.0", "id": rpc_id, "method": method,
+            "params": params})
         # The response id was never checked against the request id
         # (probe 2026-12-24): a reply carrying another call's id --
         # a stale/foreign JSON-RPC message, e.g. the last SSE event
@@ -369,12 +381,12 @@ class MekoLiveClient:
         if resp_id is not None and resp_id != rpc_id \
                 and resp_id != str(rpc_id):
             raise TransportError(
-                f"MCP {name} response id {resp_id!r} does not match "
+                f"MCP {label} response id {resp_id!r} does not match "
                 f"request id {rpc_id}; refusing another call's reply")
         if "error" in body:
             err = body["error"]
             msg = err.get("message", "") if isinstance(err, dict) else err
-            raise TransportError(f"MCP {name} error: {str(msg)[:200]}")
+            raise TransportError(f"MCP {label} error: {str(msg)[:200]}")
         # A reply with neither result nor error, a non-object
         # structuredContent, or content items carrying no usable
         # text all used to fall through to {"text": ""} (probe
@@ -384,15 +396,89 @@ class MekoLiveClient:
         # shape checked in this module.
         if "result" not in body:
             raise TransportError(
-                f"MCP {name} response has neither result nor error; "
+                f"MCP {label} response has neither result nor error; "
                 "refusing to read it as an empty payload")
         result = body.get("result", {})
         if not isinstance(result, dict):
             raise TransportError(
-                f"MCP {name} result not an object: "
+                f"MCP {label} result not an object: "
                 f"{type(result).__name__}")
         if result.get("isError"):
-            raise TransportError(f"MCP {name} isError")
+            raise TransportError(f"MCP {label} isError")
+        return result
+
+    def list_tools(self):
+        """Read-only MCP tools/list: tool names only, 1-3 wire calls.
+
+        The approved 2026-12-25 probe (wire <=3, no writes, no
+        datapack create/list) runs this and nothing else. Names
+        are validated like server ids: a padded/blank/non-string
+        name is shape drift, refused loudly, never echoed into
+        evidence as if the tool existed."""
+        return [t["name"] for t in self.list_tools_detailed()]
+
+    def list_tools_detailed(self):
+        """tools/list with sanitized inputSchema required fields.
+
+        Names alone cannot catch the cloud blocker where
+        knowledgebase_upload_file requires a local `path` the
+        cloud server cannot read (2026-12-25 probe draft): the
+        probe must see required argument names. Only name +
+        required (strings) survive; descriptions/defaults/examples
+        are dropped, never echoed into evidence. Pagination:
+        nextCursor is followed for at most 3 pages total (the
+        probe wire budget); a cursor still pending after page 3,
+        a blank/non-string cursor, or a duplicate tool name
+        across pages is shape drift, refused loudly instead of
+        silently judging a partial tool list as complete."""
+        names = []
+        seen_names = set()
+        cursor = None
+        for _page in range(3):
+            params = {} if cursor is None else {"cursor": cursor}
+            result = self._rpc("tools/list", params, "tools/list")
+            tools = result.get("tools")
+            if not isinstance(tools, list):
+                raise TransportError(
+                    f"tools/list: tools not a list: "
+                    f"{type(tools).__name__}")
+            for tool in tools:
+                if not isinstance(tool, dict):
+                    raise TransportError(
+                        "tools/list: tool not an object: "
+                        f"{type(tool).__name__}")
+                name = _server_id(tool.get("name"), "tool")
+                if not name:
+                    raise TransportError("tools/list: tool with no name")
+                schema = tool.get("inputSchema") or {}
+                if not isinstance(schema, dict):
+                    raise TransportError(
+                        f"tools/list: {name} inputSchema not an object")
+                required = schema.get("required") or []
+                if not isinstance(required, list) or not all(
+                        isinstance(r, str) and r for r in required):
+                    raise TransportError(
+                        f"tools/list: {name} required not a string list")
+                props = schema.get("properties") or {}
+                if not isinstance(props, dict):
+                    raise TransportError(
+                        f"tools/list: {name} properties not an object")
+                if name in seen_names:
+                    raise TransportError(
+                        f"tools/list: duplicate tool name {name}")
+                seen_names.add(name)
+                names.append({"name": name, "required": list(required),
+                              "properties": sorted(props)})
+            cursor = result.get("nextCursor")
+            if cursor is None:
+                return names
+            if not isinstance(cursor, str) or not cursor.strip() or cursor != cursor.strip():
+                raise TransportError("tools/list: nextCursor not a clean string")
+        raise TransportError("tools/list: pagination exceeds 3-page probe budget")
+
+    def call_tool(self, name, arguments):
+        result = self._rpc("tools/call",
+                           {"name": name, "arguments": arguments}, name)
         structured = result.get("structuredContent")
         if structured is not None and not isinstance(structured, dict):
             raise TransportError(
@@ -467,7 +553,20 @@ class LiveMekoTransport:
     to records whose JSON parses (foreign memories are ignored, counted).
     """
 
-    def __init__(self, client: MekoLiveClient, datapack_id: str):
+    def __init__(self, client: MekoLiveClient, datapack_id: str,
+                 knowledge_upload: str = "document"):
+        # Cloud tools/list (2026-12-25 probe, wire=1) has no
+        # knowledgebase_upload_file; it has
+        # knowledgebase_upload_document (content form). Local
+        # 1.20261215.0 was verified with upload_file+path. The
+        # caller picks by endpoint scope; never guess/fallback
+        # mid-run (a fallback would spend extra wire and could
+        # double-index).
+        if knowledge_upload not in ("document", "file"):
+            raise TransportError(
+                f"knowledge_upload must be document/file: "
+                f"{knowledge_upload!r}")
+        self._knowledge_upload = knowledge_upload
         self._c = client
         # Same datapack-id shape check as create/describe: a blank
         # or padded id was stored verbatim and sent on every tool
@@ -602,7 +701,12 @@ class LiveMekoTransport:
                     or all_out.get("promoted_memories")
                     or all_out.get("results") or [], "memory")
             records += promoted
-            terms = [str(t).casefold() for t in payload["query_terms"]]
+            # Same recall norm as the local store (_norm_text:
+            # NFKC + invisible-strip + whitespace collapse), not
+            # casefold-only: fullwidth / zero-width-split shared
+            # text read as the query term but never recalled live
+            # while the local store hit it (probe 2027-01-01).
+            terms = [_norm_text(str(t)) for t in payload["query_terms"]]
             seen, kept = set(), []
             for rec in records:
                 if rec.get("id") in seen:
@@ -627,8 +731,8 @@ class LiveMekoTransport:
                         isinstance(t, str) for t in tags):
                     raise TransportError(
                         "memory record tags not a list of strings")
-                surface = (str(rec.get("text", "")) + " "
-                           + " ".join(tags)).casefold()
+                surface = _norm_text(str(rec.get("text", "")) + " "
+                                     + " ".join(tags))
                 if terms and not any(t in surface for t in terms):
                     continue
                 if is_shared:
@@ -644,16 +748,42 @@ class LiveMekoTransport:
             rec = payload["record"]
             content = json.dumps({"_hl": "knowledge", "record": rec})
             # knowledgebase_search only finds KB-indexed docs, not
-            # artifacts; upload_file indexes (local-verified 2026-12-23).
-            with tempfile.NamedTemporaryFile(
-                    "w", suffix=".json", delete=False,
-                    prefix=f"knowledge-{rec['id']}-") as fh:
-                fh.write(content)
-                path = fh.name
-            try:
-                self._tool("knowledgebase_upload_file", {"path": path})
-            finally:
-                os.unlink(path)
+            # artifacts; the upload tool indexes it.
+            if self._knowledge_upload == "file":
+                # Local self-hosted only (verified 2026-12-23):
+                # the server reads a local temp path.
+                with tempfile.NamedTemporaryFile(
+                        "w", suffix=".json", delete=False,
+                        prefix=f"knowledge-{rec['id']}-") as fh:
+                    fh.write(content)
+                    path = fh.name
+                try:
+                    self._tool("knowledgebase_upload_file",
+                               {"path": path})
+                finally:
+                    os.unlink(path)
+            else:
+                # Cloud form (probe 2026-12-25): required
+                # content_hash/content_head_base64/filename/size.
+                # Head-truncation/continuation semantics are NOT
+                # yet verified, so only whole-content-as-head
+                # under a conservative cap is sent; larger docs
+                # refuse loudly instead of silently truncating.
+                # content_hash is sha256 hex (assumption to verify
+                # on the approved full run; a mismatch must fail
+                # there, not be papered over here).
+                raw = content.encode()
+                if len(raw) > 65536:
+                    raise TransportError(
+                        f"knowledge doc {len(raw)} bytes exceeds "
+                        "65536 whole-head cap; upload_document "
+                        "continuation semantics unverified")
+                self._tool("knowledgebase_upload_document", {
+                    "filename": f"knowledge-{rec['id']}.json",
+                    "content_hash": hashlib.sha256(raw).hexdigest(),
+                    "content_head_base64":
+                        base64.b64encode(raw).decode(),
+                    "size": len(raw)})
             return {"id": rec["id"]}
         if operation == "search_knowledge":
             out = self._tool("knowledgebase_search", {

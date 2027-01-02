@@ -359,6 +359,14 @@ class MekoAdapterTest(unittest.TestCase):
             wrap({**rec, "shared": True})]}, **empty},
             shared_only=True)["records"]
         self.assertEqual([h["id"] for h in hits], ["m1"])
+        # Reader-equivalent spellings recall like the local store:
+        # fullwidth / zero-width-split shared text must hit an ASCII
+        # query (live filter was casefold-only, probe 2027-01-01).
+        for text in ("ｆｒａｕｄ precedent", "fra\u200bud precedent"):
+            hits = search({"memory_search": {"results": [
+                wrap({**rec, "text": text, "shared": True})]}, **empty},
+                shared_only=True)["records"]
+            self.assertEqual([h["id"] for h in hits], ["m1"], text)
         # Malformed own-marker / item shapes: TransportError, and a
         # foreign (non-ledger) memory is still ignored, not fatal.
         for outs, op in [
@@ -651,7 +659,8 @@ class MekoAdapterTest(unittest.TestCase):
         self.assertEqual(redacted_endpoint_url("not a url"),
                          "<unparseable endpoint>")
         for script in ("verify_live.py", "run_meko_story.py"):
-            src = open(os.path.join(app_dir, script)).read()
+            with open(os.path.join(app_dir, script)) as fh:
+                src = fh.read()
             self.assertIn("redacted_endpoint_url(REST_BASE)", src)
             self.assertIn("redacted_endpoint_url(MCP_URL)", src)
             self.assertNotIn("{REST_BASE}", src)
@@ -756,6 +765,161 @@ class MekoAdapterTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 body._http_transport("https://example.invalid/v1/chat",
                                      {}, {})
+
+    def test_tools_list_probe_is_one_readonly_wire_call(self):
+        # Approved probe (2026-12-25): 1x tools/list, wire<=3, no
+        # writes. Mock opener only -- no key, no quota, no network.
+        import io, json as _json
+        from contextlib import redirect_stdout, redirect_stderr
+        import verify_live
+        from handoff_ledger.meko_live import MekoLiveClient
+        from handoff_ledger.meko_adapter import TransportError
+
+        class Resp:
+            def __init__(self, b): self.b = b
+            def read(self, n=-1):
+                return self.b if n is None or n < 0 else self.b[:n]
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+
+        seen = []
+        tools = [{"name": t} for t in verify_live.REQUIRED_TOOLS]
+        body = _json.dumps({"jsonrpc": "2.0", "id": 1, "result":
+                            {"tools": tools}}).encode()
+
+        def opener(req, timeout=None):
+            seen.append(_json.loads(req.data.decode()))
+            return Resp(body)
+
+        c = MekoLiveClient(api_key="dummy-key", opener=opener)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(verify_live.probe_tools(client=c), 0)
+        self.assertEqual(c.wire_calls, 1)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0]["method"], "tools/list")
+        self.assertNotIn("dummy-key", out.getvalue())
+        # Missing required tool -> exit 1, still one wire call.
+        body2 = _json.dumps({"jsonrpc": "2.0", "id": 1, "result":
+                             {"tools": [{"name": "memory_add"}]}}).encode()
+        c2 = MekoLiveClient(api_key="k",
+                            opener=lambda req, timeout=None: Resp(body2))
+        with redirect_stdout(io.StringIO()), \
+                redirect_stderr(io.StringIO()):
+            self.assertEqual(verify_live.probe_tools(client=c2), 3)
+        self.assertEqual(c2.wire_calls, 1)
+        # BLOCKER (exit 3): path-only knowledge upload, and a
+        # cloud-required argument the transport never sends.
+        for tools_b in (
+                [{"name": t, "inputSchema": {"required": ["path"],
+                  "properties": {"path": {}}}}
+                 if t == "knowledgebase_upload_document" else {"name": t}
+                 for t in verify_live.REQUIRED_TOOLS],
+                [{"name": t, "inputSchema":
+                  {"required": ["conversation_id", "mystery"],
+                   "properties": {}}}
+                 if t == "memory_add" else {"name": t}
+                 for t in verify_live.REQUIRED_TOOLS]):
+            bb = _json.dumps({"jsonrpc": "2.0", "id": 1, "result":
+                              {"tools": tools_b}}).encode()
+            cb = MekoLiveClient(
+                api_key="dummy-key",
+                opener=lambda req, timeout=None, b=bb: Resp(b))
+            with redirect_stdout(io.StringIO()), \
+                    redirect_stderr(io.StringIO()):
+                self.assertEqual(verify_live.probe_tools(client=cb), 3)
+            self.assertEqual(cb.wire_calls, 1)
+        # add_knowledge cloud form (probe 2026-12-25): document
+        # upload carries hash/head/size, never a local path;
+        # oversize refuses instead of truncating the head.
+        import base64 as _b64, hashlib as _hl
+        from handoff_ledger.meko_live import LiveMekoTransport
+        calls = []
+        class DocClient:
+            def call_tool(self, name, args):
+                calls.append((name, args))
+                return {"conversation_id": "c1"} \
+                    if name == "conversation_create" else {}
+        t = LiveMekoTransport(DocClient(), "dp")
+        t.call("add_knowledge", {"record": {"id": "k1", "title": "t",
+                                            "body": "b"}})
+        name, args = calls[-1]
+        self.assertEqual(name, "knowledgebase_upload_document")
+        raw = _b64.b64decode(args["content_head_base64"])
+        self.assertEqual(args["size"], len(raw))
+        self.assertEqual(args["content_hash"],
+                         _hl.sha256(raw).hexdigest())
+        self.assertNotIn("path", args)
+        with self.assertRaises(TransportError):
+            t.call("add_knowledge", {"record": {
+                "id": "k2", "title": "t", "body": "x" * 70000}})
+        with self.assertRaises(TransportError):
+            LiveMekoTransport(DocClient(), "dp",
+                              knowledge_upload="guess")
+        # Pagination (2026-12-25 P0): nextCursor followed within
+        # the 3-page budget, cursor sent verbatim; a 4th page,
+        # duplicate names, or a counter-less injected client all
+        # refuse instead of judging a partial list complete.
+        pages = []
+        for i, t in enumerate(verify_live.REQUIRED_TOOLS):
+            pg = {"tools": [{"name": t}]}
+            if i < len(verify_live.REQUIRED_TOOLS) - 1:
+                pg["nextCursor"] = f"cur{i}"
+            pages.append(_json.dumps(
+                {"jsonrpc": "2.0", "id": 1, "result": pg}).encode())
+        # 8 one-tool pages exceed the 3-page budget -> exit 1.
+        seq = iter(pages)
+        def opener_p(req, timeout=None):
+            rid = _json.loads(req.data.decode())["id"]
+            pg = _json.loads(next(seq))
+            pg["id"] = rid
+            return Resp(_json.dumps(pg).encode())
+        cp = MekoLiveClient(api_key="k", opener=opener_p)
+        with redirect_stdout(io.StringIO()), \
+                redirect_stderr(io.StringIO()):
+            self.assertEqual(verify_live.probe_tools(client=cp), 1)
+        self.assertEqual(cp.wire_calls, 3)
+        # Two pages, all required tools -> exit 0, 2 wire.
+        half = len(verify_live.REQUIRED_TOOLS) // 2
+        two = [_json.dumps({"jsonrpc": "2.0", "id": 1, "result": {
+                   "tools": [{"name": t} for t in
+                             verify_live.REQUIRED_TOOLS[:half]],
+                   "nextCursor": "curA"}}).encode(),
+               _json.dumps({"jsonrpc": "2.0", "id": 1, "result": {
+                   "tools": [{"name": t} for t in
+                             verify_live.REQUIRED_TOOLS[half:]]}}).encode()]
+        seq2 = iter(two); sent_params = []
+        def opener2(req, timeout=None):
+            payload = _json.loads(req.data.decode())
+            sent_params.append(payload["params"])
+            pg = _json.loads(next(seq2))
+            pg["id"] = payload["id"]
+            return Resp(_json.dumps(pg).encode())
+        c4 = MekoLiveClient(api_key="k", opener=opener2)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(verify_live.probe_tools(client=c4), 0)
+        self.assertEqual(c4.wire_calls, 2)
+        self.assertEqual(sent_params, [{}, {"cursor": "curA"}])
+        # Counter-less injected client: refused, 0 sent.
+        class NoCounter:
+            def list_tools_detailed(self):
+                raise AssertionError("must not be called")
+        with redirect_stdout(io.StringIO()), \
+                redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                verify_live.probe_tools(client=NoCounter()), 1)
+        # Shape drift refuses: non-list tools, padded/blank names,
+        # foreign response id (shared _rpc guard).
+        for bad in (b'{"jsonrpc":"2.0","id":1,"result":{"tools":{}}}',
+                    b'{"jsonrpc":"2.0","id":1,"result":{"tools":'
+                    b'[{"name":" memory_add"}]}}',
+                    b'{"jsonrpc":"2.0","id":1,"result":{"tools":[{}]}}',
+                    b'{"jsonrpc":"2.0","id":999,"result":{"tools":[]}}'):
+            c3 = MekoLiveClient(
+                api_key="dummy-key",
+                opener=lambda req, timeout=None, b=bad: Resp(b))
+            with self.assertRaises(TransportError):
+                c3.list_tools()
 
 
 if __name__ == "__main__":

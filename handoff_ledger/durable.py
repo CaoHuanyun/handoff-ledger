@@ -33,6 +33,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import tempfile
 import threading
 from dataclasses import asdict
@@ -157,6 +158,22 @@ class DurableMemoryStore(LocalMemoryStore):
         # tmp away mid-write (previously a shared deterministic tmp name
         # made concurrent saves crash with FileNotFoundError).
         with self._lock:
+            # Existing non-regular target (FIFO/device/directory):
+            # os.replace() silently destroyed a FIFO and put a
+            # regular file in its place, and a directory target
+            # leaked IsADirectoryError naming the tmp file (probe
+            # 2027-01-01 19:55). Refuse with the same ValueError
+            # restore gives, leaving the target untouched. A
+            # symlink to a regular file still saves (stat follows;
+            # replace swaps the link itself, target untouched).
+            try:
+                target_mode = os.stat(path).st_mode
+            except OSError:
+                target_mode = None
+            if target_mode is not None \
+                    and not stat.S_ISREG(target_mode):
+                raise ValueError(
+                    "snapshot path is not a regular file")
             data = json.dumps(self.snapshot_dict(), ensure_ascii=False,
                               sort_keys=True, allow_nan=False)
             if len(data.encode("utf-8")) > MAX_SNAPSHOT_BYTES:
@@ -202,8 +219,25 @@ class DurableMemoryStore(LocalMemoryStore):
         # land either entirely before the restore (and be replaced) or
         # entirely after it, never be silently lost mid-swap.
         with self._lock:
-            with open(path, "rb") as f:
-                raw_bytes = f.read(MAX_SNAPSHOT_BYTES + 1)
+            # Non-regular path (FIFO/device/directory): open() on a
+            # writer-less FIFO blocks forever and a directory raises
+            # IsADirectoryError, not the ValueError every other
+            # corrupt snapshot gets (probe 2027-01-01 19:42).
+            # O_NONBLOCK makes the FIFO open return immediately so
+            # fstat can refuse it; on a regular file it is a no-op,
+            # and checking the opened fd (not the path) leaves no
+            # stat/open race. Symlinks to regular files still work.
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise ValueError(
+                        "snapshot path is not a regular file")
+                with os.fdopen(fd, "rb") as f:
+                    fd = None
+                    raw_bytes = f.read(MAX_SNAPSHOT_BYTES + 1)
+            finally:
+                if fd is not None:
+                    os.close(fd)
             if len(raw_bytes) > MAX_SNAPSHOT_BYTES:
                 raise ValueError(
                     f"snapshot exceeds {MAX_SNAPSHOT_BYTES} bytes; "

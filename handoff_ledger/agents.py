@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from .memory_store import MemoryStore
+from .memory_store import MemoryStore, _fold_diacritics
 from .models import Artifact, Decision, MemoryItem
 
 # Tiny runbook knowledge seeded into the datapack (knowledge primitive).
@@ -41,7 +41,10 @@ def _unique_evidence(items: list[str]) -> list[str]:
         # spellings of one evidence line deduped differently here
         # (NFC) than at record_decision (NFKC), so two such shared
         # memories crashed intake on duplicate evidence (probe).
-        key = " ".join("".join(
+        # Diacritic fold too, matching _norm_text: accented +
+        # unaccented copies of one evidence line must dedupe here,
+        # not crash record_decision as duplicate evidence.
+        key = " ".join(_fold_diacritics("".join(
             c for c in unicodedata.normalize("NFKC", item)
             if unicodedata.category(c) not in ("Cc", "Cf", "Co", "Cn", "Me")
             and c not in "\u115f\u1160\u17b4\u17b5\u034f"
@@ -49,7 +52,7 @@ def _unique_evidence(items: list[str]) -> list[str]:
             and not "\ufe00" <= c <= "\ufe0f"
             and not "\U000e0100" <= c <= "\U000e01ef"
             and not "\U0001d173" <= c <= "\U0001d182")
-            .casefold().split())
+            ).casefold().split())
         if key not in seen:
             seen.add(key); out.append(item)
     return out
@@ -691,7 +694,14 @@ def _negated(surface: str) -> bool:
     # "cannot be ruled out" suppressed a real pattern (probe). Remove
     # those spans before phrase matching; a second real negation
     # elsewhere in the text still counts.
-    low = re.sub(r"\b(?:not|never|cannot|can not)(?: be)?"
+    # "no longer ruled out" withdraws the retraction itself and
+    # affirms the same way (probe 2027-01-01 19:14); "no longer
+    # valid" is not in the affirmed list and still negates.
+    # Probe 2027-01-01 19:22: auxiliary/adverb between "not" and
+    # the affirmed phrase ("has not been / not yet / not at all
+    # ruled out") evaded the span removal and suppressed a pattern.
+    low = re.sub(r"\b(?:not|never|cannot|can not|no longer)"
+                 r"(?: yet| at all| been| be)*"
                  r"(?: a| an| just)? (?:ruled out|unrelated|false alarm"
                  r"|superseded|retracted|false positive|irrelevant"
                  r"|red herring|false claim|phantom alert"
@@ -990,11 +1000,24 @@ def _negated_about(surface: str, terms: list[str]) -> bool:
     # keep clause scope below. Double-negated spans are
     # affirmed first, same as _negated.
     whole = _surface_norm(surface)
-    whole = re.sub(r"\b(?:not|never|cannot|can not)(?: be)?"
-                   r"(?: a| an| just)? (?:ruled out|false alarm"
-                   r"|false positive|retraction|withdrawal"
-                   r"|invalidation|dismissal|cherry picking"
-                   r"|statistical artifact|selection effect)\b",
+    # Probe 2027-01-01 19:18: punctuation-split double negation
+    # ("no longer ruled/out", "not ruled/out", "no longer
+    # false\u2014alarm") evaded this affirmed-span removal -- it
+    # lacked "no longer" (added to _negated 19:14) and required a
+    # plain space inside the phrase -- so the strong-phrase
+    # pre-pass below negated a real pattern. Allow the same
+    # punctuation separators inside affirmed phrases, and feed
+    # the affirmed whole into the clause loop (clause splitting
+    # on "/" would otherwise re-negate the left half).
+    _sep = r"(?:\s*[/\u2014\u2013:;,.-]\s*|\s+)"
+    whole = re.sub(r"\b(?:not|never|cannot|can not|no longer)"
+                   r"(?: yet| at all| been| be)*"
+                   r"(?: a| an| just)? (?:ruled" + _sep + r"out"
+                   r"|false" + _sep + r"alarm"
+                   r"|false" + _sep + r"positive|retraction|withdrawal"
+                   r"|invalidation|dismissal|cherry" + _sep + r"picking"
+                   r"|statistical" + _sep + r"artifact"
+                   r"|selection" + _sep + r"effect)\b",
                    "affirmed", whole)
     # Separator must contain punctuation: plain-space phrases
     # keep the clause/double-negation path below ("not a
@@ -1004,8 +1027,21 @@ def _negated_about(surface: str, terms: list[str]) -> bool:
                      + r"(?![a-z0-9])", whole)
            for phrase in strong if " " in phrase):
         return True
+    # Direct symptom negation (probe 2027-01-01): "checkout is NOT
+    # returning 5xx" / "checkout timeout but no 5xx" classified
+    # known-pattern -- the phrase list had "not 5xx" but no
+    # negated-verb or "no 5xx" form. Clause-bounded so a later
+    # clause affirming 5xx is not suppressed by an earlier denial
+    # of something else; "not only ... 5xx" does not match (the
+    # verb list is symptom verbs only).
+    if re.search(r"\b(?:not|no longer|never)\s+(?:(?!only\b)\w+ly\s+)?"
+                 r"(?:returning|showing|seeing|getting|hitting"
+                 r"|producing|throwing|generating|reporting"
+                 r"|experiencing)\b[^.;,]{0,40}?\b5xx\b", whole) \
+            or re.search(r"\bno\s+(?:more\s+)?5xx\b", whole):
+        return True
     for clause in re.split(r"[.;,:?!()\[\]/\u2014\u2013]|\bbut\b",
-                           _surface_norm(surface)):
+                           whole):
         if _negated(clause) and (clause.strip() in bare or any(
                 re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])",
                           clause) for t in terms)
@@ -1156,10 +1192,14 @@ class InvestigatorAgent:
         # Re-running the investigator must not stack identical shared
         # memories (brief/match counts inflated each run, probe):
         # promote the existing copy instead of adding another.
+        # Compare on the surface norm readers see, not NFC/casefold:
+        # a reader-identical spelling (double space, fullwidth
+        # initial, zero-width split) of the same lesson stacked a
+        # second shared copy (probe), as with the approver's
+        # status-post dedup below.
         existing = [m for m in store.search_memories(
             ["checkout", "5xx"], requester=self.name)
-            if unicodedata.normalize("NFC", m.text).casefold()
-            == unicodedata.normalize("NFC", learned.text).casefold()]
+            if _surface_norm(m.text) == _surface_norm(learned.text)]
         if existing:
             # Any shared copy already teaches the next shift: the
             # search ranking put a private own copy first (id
